@@ -1,0 +1,35 @@
+diff --git a/package/firmware/ipq-wifi/Makefile b/package/firmware/ipq-wifi/Makefile
+index e68de926b51..94183053896 100644
+--- a/package/firmware/ipq-wifi/Makefile
++++ b/package/firmware/ipq-wifi/Makefile
+@@ -97,6 +97,7 @@ ALLWIFIBOARDS:= \
+ 	netgear_wax610y \
+ 	netgear_wax620 \
+ 	netgear_wax630 \
++	oppo_ckb01 \
+ 	prpl_haze \
+ 	qihoo_360v6 \
+ 	qnap_301w \
+@@ -325,6 +326,7 @@ $(eval $(call generate-ipq-wifi-package,netgear_wax610,Netgear WAX610))
+ $(eval $(call generate-ipq-wifi-package,netgear_wax610y,Netgear WAX610Y))
+ $(eval $(call generate-ipq-wifi-package,netgear_wax620,Netgear WAX620))
+ $(eval $(call generate-ipq-wifi-package,netgear_wax630,Netgear WAX630))
++$(eval $(call generate-ipq-wifi-package,oppo_ckb01,OPPO CKB01))
+ $(eval $(call generate-ipq-wifi-package,prpl_haze,prpl Haze))
+ $(eval $(call generate-ipq-wifi-package,qihoo_360v6,Qihoo 360V6))
+ $(eval $(call generate-ipq-wifi-package,qnap_301w,QNAP 301w))
+diff --git a/target/linux/qualcommax/image/ipq807x.mk b/target/linux/qualcommax/image/ipq807x.mk
+index e559d3369c1..882469c9171 100644
+--- a/target/linux/qualcommax/image/ipq807x.mk
++++ b/target/linux/qualcommax/image/ipq807x.mk
+@@ -450,8 +450,8 @@ define Device/oppo_ckb01
+ 	DEVICE_DTS_DELIMITER := @
+ 	# The OEM bootloader loads an initramfs FIT from USB, not IPQ NAND.
+ 	IMAGES :=
+-	DEVICE_PACKAGES := ckb01-heartbeat kmod-mhi-wwan-ctrl kmod-qrtr-mhi \
+-		kmod-rmnet kmod-usb-storage kmod-fs-vfat
++	DEVICE_PACKAGES := ipq-wifi-oppo_ckb01 ckb01-heartbeat kmod-mhi-wwan-ctrl \
++		kmod-qrtr-mhi kmod-rmnet kmod-usb-storage kmod-fs-vfat
+ endef
+ TARGET_DEVICES += oppo_ckb01
+ 

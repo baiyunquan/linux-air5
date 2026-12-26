@@ -1,0 +1,252 @@
+name: Linux RFC and Air 5 USB firmware
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-air5-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  kernel:
+    name: ${{ matrix.tree }} arm64 ${{ matrix.compiler }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tree: mhi-next
+            compiler: gcc
+          - tree: net-next
+            compiler: clang
+    env:
+      ARCH: arm64
+      TREE: ${{ matrix.tree }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install cross toolchain
+        run: |
+          mkdir -p logs
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends build-essential flex bison bc \
+            libelf-dev libssl-dev gcc-aarch64-linux-gnu clang llvm lld sparse \
+            dwarves libncurses-dev cpio zstd libdw-dev libcap-dev
+          if [[ "${{ matrix.compiler }}" == clang ]]; then
+            echo LLVM=1 >> "$GITHUB_ENV"
+          else
+            echo CROSS_COMPILE=aarch64-linux-gnu- >> "$GITHUB_ENV"
+          fi
+      - name: Fetch pinned kernel and apply RFC
+        run: |
+          set -o pipefail
+          scripts/replay.sh "$TREE" linux 2>&1 | tee logs/replay.log
+      - name: Check patch parity, channel layout and PCI matches
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          scripts/verify-series.py 2>&1 | tee logs/guard.log || echo "::warning::Review series drift or PCI guards"
+      - name: Compile baseline and each RFC commit with W=1
+        working-directory: linux
+        run: ../scripts/compile-series.sh "$GITHUB_WORKSPACE/logs"
+      - name: Check whitespace, coding style and review recipients
+        if: always()
+        continue-on-error: true
+        working-directory: linux
+        run: |
+          set -o pipefail
+          git diff --check HEAD~5 HEAD | tee ../logs/whitespace.log || echo "::warning::Whitespace warnings"
+          scripts/checkpatch.pl --strict --no-signoff ../series/"$TREE"/*.patch \
+            2>&1 | tee ../logs/checkpatch.log || echo "::warning::Inspect checkpatch.log"
+          scripts/get_maintainer.pl --no-git --no-git-fallback ../series/"$TREE"/*.patch \
+            2>&1 | tee ../logs/maintainers.log || echo "::warning::Inspect maintainers.log"
+      - name: Sparse on MHI and WWAN
+        continue-on-error: true
+        working-directory: linux
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" C=2 W=1 drivers/bus/mhi/host/ drivers/net/mhi_net.o \
+            drivers/net/wwan/mhi_wwan_ctrl.o 2>&1 | tee ../logs/sparse.log || echo "::warning::Sparse failed"
+          if grep -E 'warning:|error:' ../logs/sparse.log; then echo "::warning::Inspect sparse.log"; fi
+      - name: Compile Linux arm64 Image
+        working-directory: linux
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" Image 2>&1 | tee ../logs/image.log
+          sha256sum arch/arm64/boot/Image | tee ../logs/image.sha256
+      - name: Check net-next broad configurations on affected objects
+        if: matrix.tree == 'net-next'
+        continue-on-error: true
+        working-directory: linux
+        run: |
+          set -o pipefail
+          for cfg in allyesconfig allmodconfig; do
+            (make "$cfg" && cp .config "../logs/$cfg" && \
+             make -j"$(nproc)" W=1 drivers/bus/mhi/host/ drivers/net/mhi_net.o \
+               drivers/net/wwan/mhi_wwan_ctrl.o) 2>&1 | tee "../logs/$cfg.log" || echo "::warning::Inspect $cfg.log"
+          done
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ${{ matrix.tree }}-arm64-${{ matrix.compiler }}
+          path: |
+            logs/
+            linux/arch/arm64/boot/Image
+          if-no-files-found: warn
+
+  firmware:
+    name: CKB01 upstream USB initramfs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Read source pins
+        run: cat sources.env >> "$GITHUB_ENV"
+      - name: Check out the Air 5 build scripts
+        uses: actions/checkout@v6
+        with:
+          repository: baiyunquan/SoftBank-Air-5-OpenWrt
+          ref: ${{ env.BUILDER_SHA }}
+          path: builder
+          persist-credentials: false
+
+      - name: Check out OpenWrt air5
+        uses: actions/checkout@v6
+        with:
+          repository: baiyunquan/openwrt
+          ref: ${{ env.OPENWRT_SHA }}
+          path: openwrt
+          persist-credentials: false
+
+      - name: Install OpenWrt build dependencies
+        run: |
+          mkdir -p logs artifacts
+          sudo apt-get update || true
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            build-essential bison flex gawk gettext git glibc-source libncurses-dev \
+            libssl-dev python3 rsync swig unzip wget zlib1g-dev zstd u-boot-tools \
+            device-tree-compiler cpio file bsdextrautils dosfstools mtools fdisk \
+            e2fsprogs clang lld cmake pkg-config
+          df -h .
+
+      - name: Install Linux 6.18 backport and board package
+        run: |
+          set -o pipefail
+          scripts/prepare-openwrt.sh 2>&1 | tee logs/backport.log
+          cp sources.env artifacts/
+      - name: Restore upstream downloads
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: openwrt/dl
+          key: air5-main-dl-${{ runner.os }}-${{ env.OPENWRT_SHA }}-${{ hashFiles('builder/devices/air5-upstream/air5.feeds') }}
+          restore-keys: |
+            air5-main-dl-${{ runner.os }}-
+
+      - name: Configure board and official feeds
+        working-directory: openwrt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$OPENWRT_SHA"
+          cp ../builder/devices/air5-upstream/air5.feeds feeds.conf
+          ./scripts/feeds update -a 2>&1 | tee ../logs/feeds.log
+          ./scripts/feeds install -a 2>&1 | tee -a ../logs/feeds.log
+          cp ../builder/devices/air5-upstream/air5.config .config
+          make defconfig 2>&1 | tee ../logs/defconfig.log
+          cp .config ../logs/config.buildinfo
+          {
+            echo "Series $GITHUB_SHA"
+            echo "Builder $BUILDER_SHA"
+            echo "OpenWrt $OPENWRT_SHA"
+            cat feeds.conf target/linux/generic/kernel-6.18
+          } | tee ../artifacts/source-versions.txt
+          cp ../builder/devices/air5-upstream/README.md ../artifacts/
+
+      - name: Check board configuration and BDF
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          for key in TARGET_qualcommax_ipq807x_DEVICE_oppo_ckb01 TARGET_ROOTFS_INITRAMFS \
+              PACKAGE_ipq-wifi-oppo_ckb01 PACKAGE_ckb01-heartbeat PACKAGE_kmod-mhi-net PACKAGE_kmod-mhi-pci-generic \
+              PACKAGE_kmod-qrtr-mhi PACKAGE_kmod-mhi-wwan-ctrl PACKAGE_kmod-rmnet \
+              PACKAGE_kmod-ath11k-ahb PACKAGE_ath11k-firmware-ipq8074 PACKAGE_luci \
+              PACKAGE_qmi-utils LIBQMI_WITH_QRTR_GLIB LIBQMI_COLLECTION_FULL; do
+            grep -Fxq "CONFIG_$key=y" openwrt/.config || echo "::warning::Missing CONFIG_$key"
+          done
+          python3 builder/scripts/ckb01-bdf.py --check \
+            --output openwrt/package/firmware/ipq-wifi/src/board-oppo_ckb01.ipq8074 \
+            2>&1 | tee logs/bdf.log || \
+            echo "::warning::BDF preflight failed. Check bdf.log and the final embedded board file."
+
+      - name: Compile Air 5 firmware
+        working-directory: openwrt
+        run: |
+          set -euo pipefail
+          make -j"$(nproc)" 2>&1 | tee ../logs/build.log || \
+            make -j1 V=s 2>&1 | tee -a ../logs/build.log
+
+      - name: Preserve raw FIT and check embedded initramfs
+        if: always()
+        id: verify
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts logs
+          target=openwrt/bin/targets/qualcommax/ipq807x
+          find "$target" -maxdepth 1 -type f -printf '%f %s bytes\n' | tee logs/inventory.log
+          fits=("$target"/*-oppo_ckb01-initramfs-uImage.itb)
+          test "${#fits[@]}" -eq 1 && test -s "${fits[0]}" || exit 1
+          cp "${fits[0]}" artifacts/uimage-initramfs.itb
+          mapfile -t ramdisks < <(find openwrt/build_dir/target-*/linux-qualcommax_ipq807x \
+            -type f -path '*/linux-*/usr/initramfs_inc_data' | sort)
+          printf '%s\n' "${ramdisks[@]}" >> logs/inventory.log
+          test "${#ramdisks[@]}" -eq 1
+          python3 builder/scripts/ckb01-fit.py "${fits[0]}" --upstream \
+            --initramfs "${ramdisks[0]}" --output artifacts 2>&1 | tee logs/verify.log
+          cmp "${fits[0]}" artifacts/uimage-initramfs.itb
+
+      - name: Mark unvalidated image
+        if: always() && steps.verify.outcome != 'success'
+        run: |
+          mkdir -p artifacts
+          for raw in openwrt/bin/targets/qualcommax/ipq807x/*-oppo_ckb01-initramfs-uImage.itb; do
+            if [[ -s "$raw" ]]; then cp "$raw" artifacts/uimage-initramfs.itb; break; fi
+          done
+          echo 'Unvalidated build. Inspect logs before using the FIT or USB image.' | tee artifacts/UNVALIDATED-FIT.txt
+          echo '::warning::FIT verification failed. Preserving available files and using the raw ITB for USB packaging.'
+
+      - name: Create single-partition USB boot image
+        if: always()
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          if [[ -s artifacts/uimage-initramfs.itb ]]; then
+            python3 builder/scripts/ckb01-usb-image.py artifacts/uimage-initramfs.itb \
+              --output artifacts 2>&1 | tee logs/usb.log || \
+              echo '::warning::USB packaging or verification failed. Uploading available images and logs.'
+          fi
+
+      - name: Upload available firmware and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: air5-usb-${{ github.sha }}
+          path: |
+            artifacts/
+            logs/
+            openwrt/bin/targets/qualcommax/ipq807x/*itb
+            openwrt/bin/targets/qualcommax/ipq807x/*.manifest
+            openwrt/bin/targets/qualcommax/ipq807x/*.buildinfo
+            openwrt/logs/
+          if-no-files-found: warn
