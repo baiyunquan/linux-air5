@@ -1,0 +1,141 @@
+From 2309649060d17057824ccc9dbee4bd5dba389864 Mon Sep 17 00:00:00 2001
+From: baiyunquan <liaic@outlook.com>
+Date: Sun, 27 Dec 2026 00:29:00 +0800
+Subject: [RFC PATCH 5/5] bus: mhi: host: pci_generic: Add OPPO CKB01 SDX55
+ support
+
+The SoftBank Air 5 has a soldered SDX55 sharing its PCI IDs with a
+Foxconn modem. Match the machine and both ID pairs to avoid changing
+other systems. The modem starts from NAND and supplies QMI on 14/15
+instead of the Foxconn MBIM layout.
+
+Use the channel and event slot assignments observed in the OEM 291
+device tree. The two network pairs share interrupt vectors. Leave the
+offload slots to firmware and let the MHI core handle receive events.
+Enable matching only after the boot, recovery and network changes.
+
+AI assistance: OpenAI Codex helped restructure the downstream patch.
+---
+ drivers/bus/mhi/host/pci_generic.c | 88 ++++++++++++++++++++++++++++++
+ 1 file changed, 88 insertions(+)
+
+diff --git a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generic.c
+index 946608966..3af4fc450 100644
+--- a/drivers/bus/mhi/host/pci_generic.c
++++ b/drivers/bus/mhi/host/pci_generic.c
+@@ -13,6 +13,7 @@
+ #include <linux/dmi.h>
+ #include <linux/mhi.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/pci.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/timer.h>
+@@ -409,6 +410,81 @@ static const struct mhi_pci_dev_info mhi_qcom_sdx65_info = {
+ 	.sideband_wake = false,
+ };
+ 
++static const struct mhi_channel_config ckb01_sdx55_channels[] = {
++	MHI_CHANNEL_CONFIG_UL(4, "DIAG", 64, 1),
++	MHI_CHANNEL_CONFIG_DL(5, "DIAG", 64, 3),
++	MHI_CHANNEL_CONFIG_UL(14, "QMI", 64, 1),
++	MHI_CHANNEL_CONFIG_DL(15, "QMI", 64, 2),
++	MHI_CHANNEL_CONFIG_UL(16, "QMI1", 64, 3),
++	MHI_CHANNEL_CONFIG_DL(17, "QMI1", 64, 3),
++	MHI_CHANNEL_CONFIG_UL(20, "IPCR", 64, 2),
++	MHI_CHANNEL_CONFIG_DL(21, "IPCR", 64, 2),
++	MHI_CHANNEL_CONFIG_UL(46, "IP_SW0", 64, 4),
++	MHI_CHANNEL_CONFIG_DL(47, "IP_SW0", 64, 5),
++	MHI_CHANNEL_CONFIG_HW_UL(100, "IP_HW0", 512, 6),
++	MHI_CHANNEL_CONFIG_HW_DL(101, "IP_HW0", 1024, 7),
++};
++
++/*
++ * Firmware indexes event rings by slot. Keep the offloaded slots in
++ * place even though the host does not allocate their buffers.
++ */
++#define CKB01_EVENT(size, mod, vector, chan, burst, type, hw) { \
++	.num_elements = size, .irq_moderation_ms = mod, .irq = vector, \
++	.channel = chan, .priority = 1, .mode = MHI_DB_BRST_##burst, \
++	.data_type = MHI_ER_##type, .hardware_event = hw, \
++}
++
++#define CKB01_OFFLOAD(chan) { \
++	.channel = chan, .priority = 1, .mode = MHI_DB_BRST_ENABLE, \
++	.data_type = MHI_ER_DATA, .hardware_event = true, \
++	.client_managed = true, .offload_channel = true, \
++}
++
++static struct mhi_event_config ckb01_sdx55_events[] = {
++	/* Ring zero must parse state/command events as well as transfer events. */
++	CKB01_EVENT(32, 1, 1, U32_MAX, DISABLE, CTRL, false),
++	CKB01_EVENT(256, 1, 2, U32_MAX, DISABLE, DATA, false),
++	CKB01_EVENT(256, 1, 3, U32_MAX, DISABLE, DATA, false),
++	CKB01_EVENT(256, 1, 4, U32_MAX, DISABLE, DATA, false),
++	CKB01_EVENT(1024, 5, 5, 46, DISABLE, DATA, false),
++	CKB01_EVENT(1024, 5, 6, 47, DISABLE, DATA, false),
++	CKB01_EVENT(1024, 5, 5, 100, ENABLE, DATA, true),
++	CKB01_EVENT(2048, 5, 6, 101, ENABLE, DATA, true),
++	CKB01_OFFLOAD(102),
++	CKB01_EVENT(1024, 5, 7, 103, DISABLE, DATA, true),
++	CKB01_EVENT(1024, 1, 8, 105, DISABLE, DATA, true),
++	CKB01_EVENT(1024, 0, 9, 106, DISABLE, DATA, true),
++	CKB01_OFFLOAD(107),
++	CKB01_OFFLOAD(108),
++};
++
++#undef CKB01_OFFLOAD
++#undef CKB01_EVENT
++
++static const struct mhi_controller_config ckb01_sdx55_config = {
++	.max_channels = 110,
++	.timeout_ms = 60000,
++	.num_channels = ARRAY_SIZE(ckb01_sdx55_channels),
++	.ch_cfg = ckb01_sdx55_channels,
++	.num_events = ARRAY_SIZE(ckb01_sdx55_events),
++	.event_cfg = ckb01_sdx55_events,
++};
++
++static const struct mhi_pci_dev_info ckb01_sdx55_info = {
++	.name = "ckb01-sdx55",
++	.config = &ckb01_sdx55_config,
++	.bar_num = MHI_PCI_DEFAULT_BAR_NUM,
++	.dma_data_width = 32,
++	.mru_default = 16384,
++	.no_m3 = true,
++};
++
++static const struct pci_device_id ckb01_sdx55_ids[] = {
++	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_QCOM, 0x0306, PCI_VENDOR_ID_QCOM, 0x010c) },
++	{ }
++};
++
+ static const struct mhi_pci_dev_info mhi_qcom_sdx55_info = {
+ 	.name = "qcom-sdx55m",
+ 	.fw = "qcom/sdx55m/sbl1.mbn",
+@@ -1552,6 +1628,11 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+ 			info = override->info;
+ 	}
+ 
++	/* The same PCI and subsystem IDs are also used by Foxconn. */
++	if (of_machine_is_compatible("oppo,ckb01") &&
++	    pci_match_id(ckb01_sdx55_ids, pdev))
++		info = &ckb01_sdx55_info;
++
+ 	dev_info(&pdev->dev, "MHI PCI device found: %s\n", info->name);
+ 
+ 	/* mhi_pdev.mhi_cntrl must be zero-initialized */
+@@ -1590,6 +1671,13 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+ 	mhi_cntrl->mru = info->mru_default;
+ 	mhi_cntrl->name = info->name;
+ 
++	if (info == &ckb01_sdx55_info) {
++		mhi_cntrl->self_boot = true;
++		mhi_cntrl->no_auto_recovery = true;
++		mhi_cntrl->defer_net_prepare = true;
++		pm_runtime_forbid(&pdev->dev);
++	}
++
+ 	mhi_pdev->no_m3 = info->no_m3;
+ 
+ 	if (!pdev->is_virtfn)

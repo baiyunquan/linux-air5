@@ -1,0 +1,27 @@
+From dc3ad40b26b0d3f181ca8e9c36ba6dd6e8e42844 Mon Sep 17 00:00:00 2001
+From: baiyunquan <liaic@outlook.com>
+Date: Sun, 27 Dec 2026 00:29:00 +0800
+Subject: [RFC PATCH 4/5] net: wwan: mhi: Match the secondary QMI1 control
+ channel
+
+The CKB01 endpoint describes a second QMI pair on channels 16 and 17.
+Expose it through the existing WWAN QMI port type without renaming the
+primary pair. Secondary port service coverage needs hardware testing.
+
+AI assistance: OpenAI Codex helped restructure the downstream patch.
+---
+ drivers/net/wwan/mhi_wwan_ctrl.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/net/wwan/mhi_wwan_ctrl.c b/drivers/net/wwan/mhi_wwan_ctrl.c
+index e3c207588..ac2fffc74 100644
+--- a/drivers/net/wwan/mhi_wwan_ctrl.c
++++ b/drivers/net/wwan/mhi_wwan_ctrl.c
+@@ -482,6 +482,7 @@ static const struct mhi_device_id mhi_wwan_ctrl_match_table[] = {
+ 	{ .chan = "DUN2", .driver_data = WWAN_PORT_AT },
+ 	{ .chan = "MBIM", .driver_data = WWAN_PORT_MBIM },
+ 	{ .chan = "QMI", .driver_data = WWAN_PORT_QMI },
++	{ .chan = "QMI1", .driver_data = WWAN_PORT_QMI },
+ 	{ .chan = "DIAG", .driver_data = WWAN_PORT_QCDM },
+ 	{ .chan = "FIREHOSE", .driver_data = WWAN_PORT_FIREHOSE },
+ 	{ .chan = "NMEA", .driver_data = WWAN_PORT_NMEA },
