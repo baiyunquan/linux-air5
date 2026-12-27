@@ -39,7 +39,7 @@ jobs:
           mkdir -p logs
           sudo apt-get update -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends build-essential flex bison bc \
-            libelf-dev libssl-dev gcc-aarch64-linux-gnu clang llvm lld sparse \
+            libelf-dev libssl-dev gcc-aarch64-linux-gnu clang llvm lld pkg-config \
             dwarves libncurses-dev cpio zstd libdw-dev libcap-dev
           if [[ "${{ matrix.compiler }}" == clang ]]; then
             echo LLVM=1 >> "$GITHUB_ENV"
@@ -74,9 +74,11 @@ jobs:
         working-directory: linux
         run: |
           set -o pipefail
-          make -j"$(nproc)" C=2 W=1 drivers/bus/mhi/host/ drivers/net/mhi_net.o \
-            drivers/net/wwan/mhi_wwan_ctrl.o 2>&1 | tee ../logs/sparse.log || echo "::warning::Sparse failed"
-          if grep -E 'warning:|error:' ../logs/sparse.log; then echo "::warning::Inspect sparse.log"; fi
+          ../scripts/check-sparse.sh "$GITHUB_WORKSPACE/logs" 2>&1 | tee ../logs/sparse-run.log || {
+            echo "::warning::Sparse incomplete or reported diagnostics. See sparse-run.log."
+            echo "Sparse incomplete or reported diagnostics" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
       - name: Compile Linux arm64 Image
         working-directory: linux
         run: |
@@ -129,6 +131,15 @@ jobs:
           path: openwrt
           persist-credentials: false
 
+      - name: Free space on the disposable hosted firmware runner
+        if: runner.environment == 'github-hosted'
+        run: |
+          mkdir -p logs
+          df -h . | tee logs/disk-initial.log
+          # Never remove the runner tool cache, workspace or build inputs.
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/az
+          sudo apt-get clean
+          df -h . | tee logs/disk-cleanup.log
       - name: Install OpenWrt build dependencies
         run: |
           mkdir -p logs artifacts
@@ -146,7 +157,7 @@ jobs:
           scripts/prepare-openwrt.sh 2>&1 | tee logs/backport.log
           cp sources.env artifacts/
       - name: Restore upstream downloads
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         continue-on-error: true
         with:
           path: openwrt/dl
@@ -163,6 +174,8 @@ jobs:
           ./scripts/feeds update -a 2>&1 | tee ../logs/feeds.log
           ./scripts/feeds install -a 2>&1 | tee -a ../logs/feeds.log
           cp ../builder/devices/air5-upstream/air5.config .config
+          # Drop completed package build directories, retaining staging and kernel outputs.
+          printf '\nCONFIG_DEVEL=y\nCONFIG_AUTOREMOVE=y\n' >> .config
           make defconfig 2>&1 | tee ../logs/defconfig.log
           cp .config ../logs/config.buildinfo
           {
@@ -177,7 +190,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          for key in TARGET_qualcommax_ipq807x_DEVICE_oppo_ckb01 TARGET_ROOTFS_INITRAMFS \
+          for key in AUTOREMOVE TARGET_qualcommax_ipq807x_DEVICE_oppo_ckb01 TARGET_ROOTFS_INITRAMFS \
               PACKAGE_ipq-wifi-oppo_ckb01 PACKAGE_ckb01-heartbeat PACKAGE_kmod-mhi-net PACKAGE_kmod-mhi-pci-generic \
               PACKAGE_kmod-qrtr-mhi PACKAGE_kmod-mhi-wwan-ctrl PACKAGE_kmod-rmnet \
               PACKAGE_kmod-ath11k-ahb PACKAGE_ath11k-firmware-ipq8074 PACKAGE_luci \
@@ -191,10 +204,15 @@ jobs:
 
       - name: Compile Air 5 firmware
         working-directory: openwrt
+        id: firmware_build
+        run: ../scripts/build-openwrt.sh
+
+      - name: Record remaining space
+        if: always()
+        continue-on-error: true
         run: |
-          set -euo pipefail
-          make -j"$(nproc)" 2>&1 | tee ../logs/build.log || \
-            make -j1 V=s 2>&1 | tee -a ../logs/build.log
+          df -h . /tmp | tee logs/disk-after.log
+          du -sh openwrt/{build_dir,staging_dir,dl,bin} 2>/dev/null | tee -a logs/disk-after.log
 
       - name: Preserve raw FIT and check embedded initramfs
         if: always()
@@ -204,6 +222,10 @@ jobs:
           set -euo pipefail
           mkdir -p artifacts logs
           target=openwrt/bin/targets/qualcommax/ipq807x
+          if [[ ! -d "$target" ]]; then
+            echo "No image directory produced" | tee logs/inventory.log
+            exit 1
+          fi
           find "$target" -maxdepth 1 -type f -printf '%f %s bytes\n' | tee logs/inventory.log
           fits=("$target"/*-oppo_ckb01-initramfs-uImage.itb)
           test "${#fits[@]}" -eq 1 && test -s "${fits[0]}" || exit 1
@@ -223,6 +245,10 @@ jobs:
           for raw in openwrt/bin/targets/qualcommax/ipq807x/*-oppo_ckb01-initramfs-uImage.itb; do
             if [[ -s "$raw" ]]; then cp "$raw" artifacts/uimage-initramfs.itb; break; fi
           done
+          if [[ ! -s artifacts/uimage-initramfs.itb ]]; then
+            echo "::warning::No ITB available. Build step was ${{ steps.firmware_build.outcome }}. Uploading logs."
+            exit 0
+          fi
           echo 'Unvalidated build. Inspect logs before using the FIT or USB image.' | tee artifacts/UNVALIDATED-FIT.txt
           echo '::warning::FIT verification failed. Preserving available files and using the raw ITB for USB packaging.'
 
