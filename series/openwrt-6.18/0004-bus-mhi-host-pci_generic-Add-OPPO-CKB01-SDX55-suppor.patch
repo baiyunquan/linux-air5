@@ -1,13 +1,16 @@
-From 53466ed67e0dc52098ff394ea40664b532e95b73 Mon Sep 17 00:00:00 2001
+From c93b32aa15a2427daef87ad84504fb6f12e43e16 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
 Date: Sun, 27 Dec 2026 09:15:31 +0800
-Subject: [RFC PATCH 5/5] bus: mhi: host: pci_generic: Add OPPO CKB01 SDX55
+Subject: [RFC PATCH 4/4] bus: mhi: host: pci_generic: Add OPPO CKB01 SDX55
  support
 
 The SoftBank Air 5 has a soldered SDX55 sharing its PCI IDs with a
 Foxconn modem. Match the machine and both ID pairs to avoid changing
 other systems. The modem starts from NAND and supplies QMI on 14/15
-instead of the Foxconn MBIM layout.
+and QRTR on 20/21 instead of the Foxconn MBIM layout. Channels 16/17
+(QMI1 in the OEM device tree) timed out on CTL CID allocation with zero
+interrupts on their event ring during cold-boot hardware testing and
+are therefore omitted.
 
 Use the channel and event slot assignments observed in the OEM 291
 device tree. The two network pairs share interrupt vectors. Leave the
@@ -17,13 +20,14 @@ Request enough vectors to preserve the observed mapping through index
 and loses the mapping even on subsequent probes. Leave the existing
 fallback in place for other PCI profiles.
 
-AI assistance: OpenAI Codex helped restructure the downstream patch.
+AI assistance: OpenAI Codex and Antigravity helped restructure and
+update this patch series from the downstream CKB01 implementation.
 ---
- drivers/bus/mhi/host/pci_generic.c | 118 ++++++++++++++++++++++++++++-
- 1 file changed, 114 insertions(+), 4 deletions(-)
+ drivers/bus/mhi/host/pci_generic.c | 116 ++++++++++++++++++++++++++++-
+ 1 file changed, 112 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generic.c
-index 817025e..0d262c2 100644
+index 817025e..b2f3172 100644
 --- a/drivers/bus/mhi/host/pci_generic.c
 +++ b/drivers/bus/mhi/host/pci_generic.c
 @@ -12,6 +12,7 @@
@@ -56,7 +60,7 @@ index 817025e..0d262c2 100644
  	bool reset_on_remove;
  };
  
-@@ -395,6 +404,85 @@ static const struct mhi_pci_dev_info mhi_qcom_sdx65_info = {
+@@ -395,6 +404,83 @@ static const struct mhi_pci_dev_info mhi_qcom_sdx65_info = {
  	.sideband_wake = false,
  };
  
@@ -65,8 +69,6 @@ index 817025e..0d262c2 100644
 +	MHI_CHANNEL_CONFIG_DL(5, "DIAG", 64, 3),
 +	MHI_CHANNEL_CONFIG_UL(14, "QMI", 64, 1),
 +	MHI_CHANNEL_CONFIG_DL(15, "QMI", 64, 2),
-+	MHI_CHANNEL_CONFIG_UL(16, "QMI1", 64, 3),
-+	MHI_CHANNEL_CONFIG_DL(17, "QMI1", 64, 3),
 +	MHI_CHANNEL_CONFIG_UL(20, "IPCR", 64, 2),
 +	MHI_CHANNEL_CONFIG_DL(21, "IPCR", 64, 2),
 +	MHI_CHANNEL_CONFIG_UL(46, "IP_SW0", 64, 4),
@@ -142,7 +144,7 @@ index 817025e..0d262c2 100644
  static const struct mhi_pci_dev_info mhi_qcom_sdx55_info = {
  	.name = "qcom-sdx55m",
  	.fw = "qcom/sdx55m/sbl1.mbn",
-@@ -1209,9 +1297,11 @@ static int mhi_pci_claim(struct mhi_controller *mhi_cntrl,
+@@ -1209,9 +1295,11 @@ static int mhi_pci_claim(struct mhi_controller *mhi_cntrl,
  }
  
  static int mhi_pci_get_irqs(struct mhi_controller *mhi_cntrl,
@@ -155,7 +157,7 @@ index 817025e..0d262c2 100644
  	int nr_vectors, i;
  	int *irq;
  
-@@ -1219,9 +1309,18 @@ static int mhi_pci_get_irqs(struct mhi_controller *mhi_cntrl,
+@@ -1219,9 +1307,18 @@ static int mhi_pci_get_irqs(struct mhi_controller *mhi_cntrl,
  	 * Alloc one MSI vector for BHI + one vector per event ring, ideally...
  	 * No explicit pci_free_irq_vectors required, done by pcim_release.
  	 */
@@ -176,7 +178,7 @@ index 817025e..0d262c2 100644
  					   PCI_IRQ_MSIX | PCI_IRQ_MSI);
  	if (nr_vectors < 0) {
  		dev_err(&pdev->dev, "Error allocating MSI vectors %d\n",
-@@ -1396,6 +1495,11 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+@@ -1396,6 +1493,11 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
  	unsigned int dma_data_width;
  	int err;
  
@@ -188,7 +190,7 @@ index 817025e..0d262c2 100644
  	dev_info(&pdev->dev, "MHI PCI device found: %s\n", info->name);
  
  	/* mhi_pdev.mhi_cntrl must be zero-initialized */
-@@ -1433,6 +1537,12 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+@@ -1433,6 +1535,12 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
  	mhi_cntrl->mru = info->mru_default;
  	mhi_cntrl->name = info->name;
  
@@ -201,7 +203,7 @@ index 817025e..0d262c2 100644
  	mhi_pdev->no_m3 = info->no_m3;
  
  	if (!pdev->is_virtfn)
-@@ -1451,7 +1561,7 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+@@ -1451,7 +1559,7 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
  	if (err)
  		return err;
  
@@ -210,3 +212,6 @@ index 817025e..0d262c2 100644
  	if (err)
  		return err;
  
+-- 
+2.56.1
+

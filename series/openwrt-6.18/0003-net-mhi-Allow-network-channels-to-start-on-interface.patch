@@ -1,7 +1,7 @@
-From 2ad4b83e1d79c6a516d4baedcd899dbc3ef23c13 Mon Sep 17 00:00:00 2001
+From e7432509005e4131553968890c3a2ee210cbba5e Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
 Date: Sun, 27 Dec 2026 00:29:01 +0800
-Subject: [RFC PATCH 3/5] net: mhi: Allow network channels to start on
+Subject: [RFC PATCH 3/4] net: mhi: Allow network channels to start on
  interface open
 
 Preparing IP_HW0 at probe can stall the SDX55 data path before the
@@ -176,3 +176,6 @@ index 2918c62..96b749b 100644
  	bool no_auto_recovery;
  	bool self_boot;
  };
+-- 
+2.56.1
+

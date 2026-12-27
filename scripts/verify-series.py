@@ -10,7 +10,7 @@ root = Path(__file__).resolve().parents[1]
 
 def series(tree):
     patches = sorted((root / 'series' / tree).glob('*.patch'))
-    assert [p.name[:4] for p in patches] == [f'{i:04}' for i in range(1, 6)]
+    assert [p.name[:4] for p in patches] == [f'{i:04}' for i in range(1, 5)]
     return [[s for s in p.read_text().splitlines()
              if s.startswith(('+', '-')) and not s.startswith(('+++', '---'))]
             for p in patches]
@@ -19,13 +19,13 @@ def series(tree):
 changes = series('mhi-next')
 for target in ('net-next', 'openwrt-6.18'):
     assert changes == series(target), f'{target} changed lines differ'
-boot, pm, net, ctrl, board = ['\n'.join(s[1:] for s in p if s.startswith('+'))
-                              for p in changes]
+boot, pm, net, board = ['\n'.join(s[1:] for s in p if s.startswith('+'))
+                        for p in changes]
 assert 'current_ee != MHI_EE_AMSS' in boot
 assert pm.index('write_lock_irqsave') < pm.index('MHI_PM_LD_ERR_FATAL_DETECT') < pm.index('write_unlock_irqrestore')
 assert 'timer_shutdown(' in pm and 'PCI_ERS_RESULT_DISCONNECT' in pm
 assert 'mhi_net_unprepare(' in net and net.count('cancel_delayed_work_sync(&dev->rx_refill)') == 2
-assert '"QMI1", .driver_data = WWAN_PORT_QMI' in ctrl
+assert '"QMI1"' not in board
 profile = re.search(r'static const struct mhi_pci_dev_info ckb01_sdx55_info.*?\n};', board, re.S)[0]
 for flag in ('self_boot', 'no_auto_recovery', 'defer_net_prepare', 'fixed_msi'):
     assert f'.{flag} = true,' in profile
@@ -35,7 +35,7 @@ assert 'mhi_pci_get_irqs(mhi_cntrl, mhi_cntrl_config, info->fixed_msi)' in board
 assert '.fw =' not in board and '.edl =' not in board
 channels = re.findall(r'MHI_CHANNEL_CONFIG_(\w+)\((\d+), "(\w+)", (\d+), (\d+)\)', board)
 expected = []
-for name, ul, er, dl_er in [('DIAG', 4, 1, 3), ('QMI', 14, 1, 2), ('QMI1', 16, 3, 3),
+for name, ul, er, dl_er in [('DIAG', 4, 1, 3), ('QMI', 14, 1, 2),
                             ('IPCR', 20, 2, 2), ('IP_SW0', 46, 4, 5), ('IP_HW0', 100, 6, 7)]:
     hw = ul == 100
     expected += [('HW_UL' if hw else 'UL', str(ul), name, '512' if hw else '64', str(er)),
@@ -86,4 +86,4 @@ for needle in ('"^oppo,.*":', '- oppo,ckb01', 'v2m0: v2m@0',
                'qcom,qca8075-package', 'reset-gpios = <&tlmm 37 GPIO_ACTIVE_LOW>;',
                'reset-gpios = <&tlmm 58 GPIO_ACTIVE_LOW>;'):
     assert needle in dt_text, f'missing {needle!r} in dt-qcom series'
-print('Three MHI/net series agree and dt-qcom series verified. Checked 12 channels, 14 slots and 32 machine/PCI combinations.')
+print('Three MHI/net series agree and dt-qcom series verified. Checked 10 channels, 14 slots and 32 machine/PCI combinations.')

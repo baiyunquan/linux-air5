@@ -75,12 +75,12 @@ jobs:
         working-directory: linux
         run: |
           set -o pipefail
-          git diff --check HEAD~5 HEAD | tee ../logs/whitespace.log || echo "::warning::Whitespace warnings"
+          git diff --check HEAD~4 HEAD | tee ../logs/whitespace.log || echo "::warning::Whitespace warnings"
           scripts/checkpatch.pl --strict --no-signoff ../series/"$TREE"/*.patch \
             2>&1 | tee ../logs/checkpatch.log || echo "::warning::Inspect checkpatch.log"
           scripts/get_maintainer.pl --no-git --no-git-fallback ../series/"$TREE"/*.patch \
             2>&1 | tee ../logs/maintainers.log || echo "::warning::Inspect maintainers.log"
-      - name: Sparse on MHI and WWAN
+      - name: Sparse on MHI and net
         continue-on-error: true
         working-directory: linux
         run: |
@@ -104,8 +104,8 @@ jobs:
           set -o pipefail
           for cfg in allyesconfig allmodconfig; do
             (make "$cfg" && cp .config "../logs/$cfg" && \
-             make -j"$(nproc)" W=1 drivers/bus/mhi/host/ drivers/net/mhi_net.o \
-               drivers/net/wwan/mhi_wwan_ctrl.o) 2>&1 | tee "../logs/$cfg.log" || echo "::warning::Inspect $cfg.log"
+             make -j"$(nproc)" W=1 drivers/bus/mhi/host/ drivers/net/mhi_net.o) \
+               2>&1 | tee "../logs/$cfg.log" || echo "::warning::Inspect $cfg.log"
           done
       - uses: actions/upload-artifact@v6
         if: always()

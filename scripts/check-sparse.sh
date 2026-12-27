@@ -17,8 +17,8 @@ checker=$checker_dir/sparse
 echo "Sparse $SPARSE_SHA"
 test "$(scripts/checker-valid.sh "$checker" --arch=arm64 -mlittle-endian -m64)" = 1
 make -j"$(nproc)" CHECK="$checker" C=2 W=1 drivers/bus/mhi/host/ drivers/net/mhi_net.o \
-    drivers/net/wwan/mhi_wwan_ctrl.o 2>&1 | tee "$out/sparse.log"
-for file in drivers/bus/mhi/host/{main,pm,init,pci_generic}.c drivers/net/{mhi_net,wwan/mhi_wwan_ctrl}.c; do
+    2>&1 | tee "$out/sparse.log"
+for file in drivers/bus/mhi/host/{main,pm,init,pci_generic}.c drivers/net/mhi_net.c; do
     if ! awk -v f="$file" '$1 == "CHECK" && $NF == f {found=1} END{exit !found}' "$out/sparse.log"; then
         echo "Missing Sparse coverage for $file" >&2
         exit 1

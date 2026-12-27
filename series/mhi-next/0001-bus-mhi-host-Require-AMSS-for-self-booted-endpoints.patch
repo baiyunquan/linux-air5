@@ -1,7 +1,7 @@
-From 0a92920f29710d5b4186fdb0215167029f411ce7 Mon Sep 17 00:00:00 2001
+From 8d18e796e384688b8e9205eeea7a4b78fa118fac Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
 Date: Sun, 27 Dec 2026 00:29:00 +0800
-Subject: [RFC PATCH 1/5] bus: mhi: host: Require AMSS for self-booted
+Subject: [RFC PATCH 1/4] bus: mhi: host: Require AMSS for self-booted
  endpoints
 
 An embedded modem such as the CKB01 SDX55 loads firmware from its
@@ -52,3 +52,6 @@ index 63823214f..77ccf1789 100644
  };
  
  /**
+-- 
+2.56.1
+

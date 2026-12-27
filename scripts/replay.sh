@@ -19,4 +19,4 @@ git fetch --no-tags --depth=1 origin "$base" ||
 git switch -c "air5-$1" "$base"
 test "$(git rev-parse HEAD)" = "$base"
 git -c user.name='Air5 CI' -c user.email='ci@localhost' am "$root/series/$1/"*.patch
-git log --oneline -6
+git log --oneline -5

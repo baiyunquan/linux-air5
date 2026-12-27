@@ -2,7 +2,7 @@
 
 Private development queue for the embedded SDX55. The root repository
 stores reviewable git-format-patch mailboxes and CI. Each replay creates
-an independent Linux git repository with five commits. No worktrees,
+an independent Linux git repository with four commits. No worktrees,
 automatic submissions, proprietary blobs or device dumps are needed in
 this repository.
 
@@ -28,19 +28,22 @@ comparison devices and outstanding hardware checks.
    fatal transition inside MHI core and stop the PCI health timer.
 3. Pair network channel preparation with interface open and stop where
    requested. Drain refill work and release partial frames on teardown.
-4. Expose QMI1 separately. Verify this port on hardware before posting.
-5. Select the profile only for oppo,ckb01 and 17cb:0306 / 17cb:010c.
+4. Select the profile only for oppo,ckb01 and 17cb:0306 / 17cb:010c.
    The earlier commits must be present first. Other Foxconn matches stay
-   on their original path.
+   on their original path. Channels 16/17 (QMI1) were dropped after
+   cold-boot hardware testing on Run 52037191508 showed direct CTL
+   Allocate CID timed out with zero interrupts on its event ring.
 
 Hardware parameters come from the OPPO 291 device tree (local extracted FDT
 SHA256 e6cb0aa6c051ade6bf318565db24a3f97b73aa26bc18eec116c2d0ef7b1db9ac)
-and downstream OpenWrt 0950 at 6133451ada22. Keep 14 slot indices including
-offload entries 8/12/13 and shared MSI vectors 5/6. Linux handles RX and
-event priorities itself. The native Qualcomm DT binding and ARM64 DTS draft lives separately in
-`series/dt-qcom` (vendor prefix, `arm/qcom.yaml`, `ipq8074.dtsi` GICv2m
-label, and `ipq8074-oppo-ckb01.dts`), validated by `.github/workflows/dt.yml`
-with `dt_binding_check` and `CHECK_DTBS=y`.
+and downstream OpenWrt 0950 at 6133451ada22. Keep 10 active channels
+(DIAG 4/5, QMI 14/15, IPCR 20/21, IP_SW0 46/47, IP_HW0 100/101), 14 slot
+indices including offload entries 8/12/13, and shared MSI vectors 5/6.
+Linux handles RX and event priorities itself. The native Qualcomm DT
+binding and ARM64 DTS draft lives separately in `series/dt-qcom` (vendor
+prefix, `arm/qcom.yaml`, `ipq8074.dtsi` GICv2m label, and
+`ipq8074-oppo-ckb01.dts`), validated by `.github/workflows/dt.yml` with
+`dt_binding_check` and `CHECK_DTBS=y`.
 
 ## Reproduce
 
@@ -58,8 +61,8 @@ root=$PWD
 ```
 
 Use fresh paths. The compiler script switches commits in a disposable
-checkout and ends at its detached tip. The named branch retains all five
-commits. Use git format-patch -5 on that branch to review changes.
+checkout and ends at its detached tip. The named branch retains all four
+commits. Use git format-patch -4 on that branch to review changes.
 
 ## CI and validation
 
@@ -70,21 +73,22 @@ allmodconfig. These selected-object runs leave full-tree broad-config
 testing outstanding before formal submission. The bare Image artifacts
 are for build validation only.
 
-The third job stages the five backports in place of the previous 0950
+The third job stages the four backports in place of the previous 0950
 patch in a fresh OpenWrt checkout. It uses the existing pinned builder
 to supply the temporary ipq-wifi board package and stock feeds. No ART
 is bundled. Use only the air5-usb artifact for external USB testing.
 A verifier warning preserves the original FIT, attempts IMG packaging
 and uploads logs. An unvalidated image requires inspection before use.
 
-Before posting, collect three cold and three warm boots with matching
-GICv2m routing, MSI activity, heartbeat traffic and control responses.
-Keep IP_HW0 down until management ping/RPC and both QMI14 and QRTR DMS
-work. Check WDA readback, rmnet and WDS traffic separately. Exercise
-open/stop, allocation failures, unload and PM with lockdep and KASAN
-on a test system. Never provoke a runtime reset on the live board.
-Test a non-CKB01 Foxconn device separately. No hardware result for the
-refactored series is claimed.
+Run 52037191508 (v2) completed its first cold-boot hardware test on
+2026-12-27: AMSS/M0 startup, shared MSI 5/6 interrupts, IP_SW0 ping,
+QMI14/QRTR DMS, mhi_hwip0 open/stop lifecycle, dual-band 4x4 Wi-Fi,
+dual-stack QMAPv5/rmnet/WDS data, and Wi-Fi client cellular forwarding
+all passed with zero kernel warnings; direct QMI1 (16/17) CTL CID
+allocation timed out with zero interrupts on MSI 3 and was removed in v3.
+Two more cold boots, three warm boots, unplug fallback, lockdep/KASAN
+lifecycle tests, and a non-CKB01 Foxconn regression remain before
+formal submission. Never provoke a runtime reset on the live board.
 
 ## Provenance and posting
 

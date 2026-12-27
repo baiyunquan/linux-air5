@@ -1,7 +1,7 @@
-From e22c0bb24ca2846f6054bd4842be1c581cbd9bf3 Mon Sep 17 00:00:00 2001
+From df1d9f8c5fb771dfd322951f7ce9f4d3947245ee Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
 Date: Sun, 27 Dec 2026 09:15:31 +0800
-Subject: [RFC PATCH 2/5] bus: mhi: host: Defer recovery of supervised links to
+Subject: [RFC PATCH 2/4] bus: mhi: host: Defer recovery of supervised links to
  the platform
 
 The embedded SDX55 supervises the application processor over MHI.
@@ -284,3 +284,6 @@ index d1811408b..79d0d1d68 100644
  /**
   * mhi_soc_reset - Trigger a device reset. This can be used as a last resort
   *		   to reset and recover a device.
+-- 
+2.56.1
+

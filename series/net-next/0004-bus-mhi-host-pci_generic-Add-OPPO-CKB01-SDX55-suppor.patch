@@ -1,13 +1,16 @@
-From a707e9549716a24276d0f9db23d042ba0e8a9c4e Mon Sep 17 00:00:00 2001
+From 753f72eb145a5a89b596b5697bb57fd81a522a9a Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
-Date: Sun, 27 Dec 2026 09:15:30 +0800
-Subject: [RFC PATCH 5/5] bus: mhi: host: pci_generic: Add OPPO CKB01 SDX55
+Date: Sun, 27 Dec 2026 09:15:31 +0800
+Subject: [RFC PATCH 4/4] bus: mhi: host: pci_generic: Add OPPO CKB01 SDX55
  support
 
 The SoftBank Air 5 has a soldered SDX55 sharing its PCI IDs with a
 Foxconn modem. Match the machine and both ID pairs to avoid changing
 other systems. The modem starts from NAND and supplies QMI on 14/15
-instead of the Foxconn MBIM layout.
+and QRTR on 20/21 instead of the Foxconn MBIM layout. Channels 16/17
+(QMI1 in the OEM device tree) timed out on CTL CID allocation with zero
+interrupts on their event ring during cold-boot hardware testing and
+are therefore omitted.
 
 Use the channel and event slot assignments observed in the OEM 291
 device tree. The two network pairs share interrupt vectors. Leave the
@@ -17,24 +20,25 @@ Request enough vectors to preserve the observed mapping through index
 and loses the mapping even on subsequent probes. Leave the existing
 fallback in place for other PCI profiles.
 
-AI assistance: OpenAI Codex helped restructure the downstream patch.
+AI assistance: OpenAI Codex and Antigravity helped restructure and
+update this patch series from the downstream CKB01 implementation.
 ---
- drivers/bus/mhi/host/pci_generic.c | 118 ++++++++++++++++++++++++++++-
- 1 file changed, 114 insertions(+), 4 deletions(-)
+ drivers/bus/mhi/host/pci_generic.c | 116 ++++++++++++++++++++++++++++-
+ 1 file changed, 112 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generic.c
-index 946608966..7917f1644 100644
+index f73716c82..df52a4d11 100644
 --- a/drivers/bus/mhi/host/pci_generic.c
 +++ b/drivers/bus/mhi/host/pci_generic.c
-@@ -13,6 +13,7 @@
- #include <linux/dmi.h>
+@@ -12,6 +12,7 @@
+ #include <linux/device.h>
  #include <linux/mhi.h>
  #include <linux/module.h>
 +#include <linux/of.h>
  #include <linux/pci.h>
  #include <linux/pm_runtime.h>
  #include <linux/timer.h>
-@@ -50,6 +51,10 @@
+@@ -46,6 +47,10 @@
   * @sideband_wake: Devices using dedicated sideband GPIO for wakeup instead
   *		   of inband wake support (such as sdx24)
   * @no_m3: M3 not supported
@@ -45,7 +49,7 @@ index 946608966..7917f1644 100644
   * @reset_on_remove: Set true for devices that require SoC during driver removal
   */
  struct mhi_pci_dev_info {
-@@ -65,6 +70,10 @@ struct mhi_pci_dev_info {
+@@ -61,6 +66,10 @@ struct mhi_pci_dev_info {
  	unsigned int mru_default;
  	bool sideband_wake;
  	bool no_m3;
@@ -56,7 +60,7 @@ index 946608966..7917f1644 100644
  	bool reset_on_remove;
  };
  
-@@ -409,6 +418,85 @@ static const struct mhi_pci_dev_info mhi_qcom_sdx65_info = {
+@@ -405,6 +414,83 @@ static const struct mhi_pci_dev_info mhi_qcom_sdx65_info = {
  	.sideband_wake = false,
  };
  
@@ -65,8 +69,6 @@ index 946608966..7917f1644 100644
 +	MHI_CHANNEL_CONFIG_DL(5, "DIAG", 64, 3),
 +	MHI_CHANNEL_CONFIG_UL(14, "QMI", 64, 1),
 +	MHI_CHANNEL_CONFIG_DL(15, "QMI", 64, 2),
-+	MHI_CHANNEL_CONFIG_UL(16, "QMI1", 64, 3),
-+	MHI_CHANNEL_CONFIG_DL(17, "QMI1", 64, 3),
 +	MHI_CHANNEL_CONFIG_UL(20, "IPCR", 64, 2),
 +	MHI_CHANNEL_CONFIG_DL(21, "IPCR", 64, 2),
 +	MHI_CHANNEL_CONFIG_UL(46, "IP_SW0", 64, 4),
@@ -142,7 +144,7 @@ index 946608966..7917f1644 100644
  static const struct mhi_pci_dev_info mhi_qcom_sdx55_info = {
  	.name = "qcom-sdx55m",
  	.fw = "qcom/sdx55m/sbl1.mbn",
-@@ -1356,9 +1444,11 @@ static int mhi_pci_claim(struct mhi_controller *mhi_cntrl,
+@@ -1233,9 +1319,11 @@ static int mhi_pci_claim(struct mhi_controller *mhi_cntrl,
  }
  
  static int mhi_pci_get_irqs(struct mhi_controller *mhi_cntrl,
@@ -155,7 +157,7 @@ index 946608966..7917f1644 100644
  	int nr_vectors, i;
  	int *irq;
  
-@@ -1366,9 +1456,18 @@ static int mhi_pci_get_irqs(struct mhi_controller *mhi_cntrl,
+@@ -1243,9 +1331,18 @@ static int mhi_pci_get_irqs(struct mhi_controller *mhi_cntrl,
  	 * Alloc one MSI vector for BHI + one vector per event ring, ideally...
  	 * No explicit pci_free_irq_vectors required, done by pcim_release.
  	 */
@@ -176,9 +178,9 @@ index 946608966..7917f1644 100644
  					   PCI_IRQ_MSIX | PCI_IRQ_MSI);
  	if (nr_vectors < 0) {
  		dev_err(&pdev->dev, "Error allocating MSI vectors %d\n",
-@@ -1552,6 +1651,11 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
- 			info = override->info;
- 	}
+@@ -1420,6 +1517,11 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+ 	unsigned int dma_data_width;
+ 	int err;
  
 +	/* The same PCI and subsystem IDs are also used by Foxconn. */
 +	if (of_machine_is_compatible("oppo,ckb01") &&
@@ -188,7 +190,7 @@ index 946608966..7917f1644 100644
  	dev_info(&pdev->dev, "MHI PCI device found: %s\n", info->name);
  
  	/* mhi_pdev.mhi_cntrl must be zero-initialized */
-@@ -1590,6 +1694,12 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+@@ -1458,6 +1560,12 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
  	mhi_cntrl->mru = info->mru_default;
  	mhi_cntrl->name = info->name;
  
@@ -201,7 +203,7 @@ index 946608966..7917f1644 100644
  	mhi_pdev->no_m3 = info->no_m3;
  
  	if (!pdev->is_virtfn)
-@@ -1608,7 +1718,7 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+@@ -1476,7 +1584,7 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
  	if (err)
  		return err;
  
@@ -210,3 +212,6 @@ index 946608966..7917f1644 100644
  	if (err)
  		return err;
  
+-- 
+2.56.1
+

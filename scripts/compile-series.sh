@@ -5,9 +5,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 dest=$1
 mkdir -p "$dest"
 tip=$(git rev-parse HEAD)
-base=$(git rev-parse HEAD~5)
+base=$(git rev-parse HEAD~4)
 mapfile -t commits < <(git rev-list --reverse "$base..$tip")
-objects=(drivers/bus/mhi/host/ drivers/net/mhi_net.o drivers/net/wwan/mhi_wwan_ctrl.o)
+objects=(drivers/bus/mhi/host/ drivers/net/mhi_net.o)
 git switch --detach "$base"
 "$root/scripts/kernel-config.sh"
 cp .config "$dest/config"

@@ -1,8 +1,21 @@
-# Air 5 Linux 驱动复核 · 2026-12-27
+# Air 5 Linux 驱动复核 · 2026-12-27（v3 更新）
 
-**这套补丁可以进入 USB 实机回归，暂不建议向主线正式投递。** 本轮只修改私有 RFC 仓库。两套主线队列和 6.18 回移队列各有五个提交，修正落在第 2 和第 5 个提交中。内核开发基线见 [sources.env](../sources.env)。
+**v2（Run `52037191508`）已完成首次冷启动实机验收；v3 已据此移除无响应的 `QMI1`（原第 4 封补丁及通道 16/17），精简为 4 封补丁并重新提交 CI 构建。** 内核开发基线见 [sources.env](../sources.env)。
 
-## 上一轮构建
+## 2026-12-27 v2 实机冷启动验收与 v3 精简结论
+
+- **构建 `52037191508`（`854aab3`）**：`mhi-next arm64 gcc`、`net-next arm64 clang`、`CKB01 upstream USB initramfs` 全部通过，无 `UNVALIDATED-FIT.txt`，FIT SHA-256 `049459235058c99bf351fbbb0917a2ab772f1dd1091221290b48127f26a275cf`。
+- **实机首启验证（1 次冷启动，已插中国移动卡）**：
+  - `mhi-pci-generic` 正确匹配 `ckb01-sdx55`，`mhi0` 进入 `PM state: M0 / MHI state: M0 / EE: MISSION MODE`；GICv2m 共享向量 MSI 5/6（IRQ 66/67）持续正常增长（`13763/13775` → `16730/16666`）。
+  - `mhi_hwip0` 默认 `DOWN`，`lo` 在 `network reload` 后保留 `127.0.0.1/8` + `169.254.10.1/32`；`169.254.10.2` ping 4/4（avg 1.96 ms）；`QMI14` 与 `qrtr://3` 返回一致 DMS 版本。
+  - 第 3 封（`mhi_net` 延迟启停）：`mhi_hwip0` UP/DOWN 切换零内核告警，不影响 `IP_SW0`。
+  - **第 4 封（`QMI1` 16/17）实测结论**：独立直连 `/dev/wwan0qmi1` 发送 CTL `Allocate CID (dms)` 在 8s/10s/15s 下全部超时，MSI 3（IRQ 64）计数维持 `110` 零增长。v3 已按原定判据删除 `mhi_wwan_ctrl.c` 补丁并从 `ckb01_sdx55_channels` 剔除 `QMI1(16/17)`，保留 10 条有效通道与 14 个事件环槽位（slot 3 仍被 `DIAG(5)` 使用）。
+  - 双频 Wi-Fi（树莓派 4B `wlan0` 辅助）：`ath11k` 双频 4x4 MIMO（PR `#226` 同源 BDF）正常，2.4G CH1 HE20（`-19 dBm`、`72.2 Mbit/s`）与 5G CH36 HE80（`-24 dBm`、`433.3 Mbit/s`）均通。
+  - 官方工具双栈蜂窝与客户端转发：`QMAPv5` + `mux 128` + `tethered`（`IP_HW0` 100/101 `state: 0x2`）路由器 IPv4/IPv6 ping & DNS 均通；树莓派 4B 经 5G Wi-Fi 强制转发至 `rmnet_data0` ping 5/5（`ttl=46`）、HTTPS `200 OK`，出口 IP 与有线网口不同（`rmnet_data0` 累计 RX 1.70 MB / TX 554 KB，零错零丢包）；测试后已干净拆除并还原 WDA，`dmesg` 无错误/告警/reset。
+- **原生 DT（交付物 C）**：已新增 [series/dt-qcom/](../series/dt-qcom/) 4 封 RFC 补丁与 [.github/workflows/dt.yml](../.github/workflows/dt.yml)，Run `52047993865` 中 `dt_binding_check` 与 `W=1 CHECK_DTBS=y qcom/ipq8074-oppo-ckb01.dtb` 均零告警通过。
+- **v3 本地自检**：三套 4 封队列已同步更新，无 `mhi_wwan_ctrl.c` 改动；`verify-series.py`、`tests/policy.py`（0 失败）与 `checkpatch --strict --no-signoff`（0 错误 0 警告 0 checks）全部通过。
+
+## 历史记录：上一轮构建（51976063230）
 
 [运行 51976063230](https://github.com/baiyunquan/linux-air5/actions/runs/51976063230) 的两个 Linux arm64 Image 已生成。两边的 C=2 都报告 sparse 不可用或版本过旧，未执行预期的静态检查。新版从固定提交构建 Sparse，检查内核的 checker-valid.sh 结果和六个源文件各自的 CHECK 行，缺项时发出警告并保存记录。
 
