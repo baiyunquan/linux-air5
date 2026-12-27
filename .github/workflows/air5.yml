@@ -55,6 +55,14 @@ jobs:
         run: |
           set -o pipefail
           scripts/verify-series.py 2>&1 | tee logs/guard.log || echo "::warning::Review series drift or PCI guards"
+      - name: Exercise reset, SYS_ERR and MSI allocation in isolation
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 tests/policy.py linux 2>&1 | tee logs/policy.log || {
+            echo "::warning::Inspect policy.log before testing on hardware"
+            exit 1
+          }
       - name: Compile baseline and each RFC commit with W=1
         working-directory: linux
         run: ../scripts/compile-series.sh "$GITHUB_WORKSPACE/logs"

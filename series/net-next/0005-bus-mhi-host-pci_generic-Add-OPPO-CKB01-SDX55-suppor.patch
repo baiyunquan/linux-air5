@@ -1,6 +1,6 @@
-From 5575f13661b7264cc2dd8f7604614fd726fdcd43 Mon Sep 17 00:00:00 2001
+From 4bfcdbdbfadbd3b63b764f8efd67fd9e61b64b31 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
-Date: Sun, 27 Dec 2026 00:29:01 +0800
+Date: Sun, 27 Dec 2026 09:15:31 +0800
 Subject: [RFC PATCH 5/5] bus: mhi: host: pci_generic: Add OPPO CKB01 SDX55
  support
 
@@ -12,15 +12,18 @@ instead of the Foxconn MBIM layout.
 Use the channel and event slot assignments observed in the OEM 291
 device tree. The two network pairs share interrupt vectors. Leave the
 offload slots to firmware and let the MHI core handle receive events.
-Enable matching only after the boot, recovery and network changes.
+Request enough vectors to preserve the observed mapping through index
+9. Falling back to a shared vector rewrites the static event table
+and loses the mapping even on subsequent probes. Leave the existing
+fallback in place for other PCI profiles.
 
 AI assistance: OpenAI Codex helped restructure the downstream patch.
 ---
- drivers/bus/mhi/host/pci_generic.c | 88 ++++++++++++++++++++++++++++++
- 1 file changed, 88 insertions(+)
+ drivers/bus/mhi/host/pci_generic.c | 118 ++++++++++++++++++++++++++++-
+ 1 file changed, 114 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generic.c
-index f73716c82..322e93f3e 100644
+index f73716c82..4ecf90570 100644
 --- a/drivers/bus/mhi/host/pci_generic.c
 +++ b/drivers/bus/mhi/host/pci_generic.c
 @@ -12,6 +12,7 @@
@@ -31,7 +34,29 @@ index f73716c82..322e93f3e 100644
  #include <linux/pci.h>
  #include <linux/pm_runtime.h>
  #include <linux/timer.h>
-@@ -405,6 +406,81 @@ static const struct mhi_pci_dev_info mhi_qcom_sdx65_info = {
+@@ -46,6 +47,10 @@
+  * @sideband_wake: Devices using dedicated sideband GPIO for wakeup instead
+  *		   of inband wake support (such as sdx24)
+  * @no_m3: M3 not supported
++ * @self_boot: Endpoint boots into AMSS without host firmware
++ * @no_auto_recovery: Platform supervises recovery
++ * @defer_net_prepare: Start network channels only on interface open
++ * @fixed_msi: Preserve the event table's MSI vector assignments
+  * @reset_on_remove: Set true for devices that require SoC during driver removal
+  */
+ struct mhi_pci_dev_info {
+@@ -61,6 +66,10 @@ struct mhi_pci_dev_info {
+ 	unsigned int mru_default;
+ 	bool sideband_wake;
+ 	bool no_m3;
++	bool self_boot;
++	bool no_auto_recovery;
++	bool defer_net_prepare;
++	bool fixed_msi;
+ 	bool reset_on_remove;
+ };
+ 
+@@ -405,6 +414,85 @@ static const struct mhi_pci_dev_info mhi_qcom_sdx65_info = {
  	.sideband_wake = false,
  };
  
@@ -103,6 +128,10 @@ index f73716c82..322e93f3e 100644
 +	.dma_data_width = 32,
 +	.mru_default = 16384,
 +	.no_m3 = true,
++	.self_boot = true,
++	.no_auto_recovery = true,
++	.defer_net_prepare = true,
++	.fixed_msi = true,
 +};
 +
 +static const struct pci_device_id ckb01_sdx55_ids[] = {
@@ -113,7 +142,41 @@ index f73716c82..322e93f3e 100644
  static const struct mhi_pci_dev_info mhi_qcom_sdx55_info = {
  	.name = "qcom-sdx55m",
  	.fw = "qcom/sdx55m/sbl1.mbn",
-@@ -1420,6 +1496,11 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+@@ -1233,9 +1321,11 @@ static int mhi_pci_claim(struct mhi_controller *mhi_cntrl,
+ }
+ 
+ static int mhi_pci_get_irqs(struct mhi_controller *mhi_cntrl,
+-			    const struct mhi_controller_config *mhi_cntrl_config)
++			    const struct mhi_controller_config *mhi_cntrl_config,
++			    bool fixed_msi)
+ {
+ 	struct pci_dev *pdev = to_pci_dev(mhi_cntrl->cntrl_dev);
++	unsigned int min_vectors = 1;
+ 	int nr_vectors, i;
+ 	int *irq;
+ 
+@@ -1243,9 +1333,18 @@ static int mhi_pci_get_irqs(struct mhi_controller *mhi_cntrl,
+ 	 * Alloc one MSI vector for BHI + one vector per event ring, ideally...
+ 	 * No explicit pci_free_irq_vectors required, done by pcim_release.
+ 	 */
+-	mhi_cntrl->nr_irqs = 1 + mhi_cntrl_config->num_events;
++	if (fixed_msi) {
++		/* Firmware shares some vectors and cannot use the single MSI fallback. */
++		for (i = 0; i < mhi_cntrl_config->num_events; i++)
++			min_vectors = max(min_vectors, mhi_cntrl_config->event_cfg[i].irq + 1);
+ 
+-	nr_vectors = pci_alloc_irq_vectors(pdev, 1, roundup_pow_of_two(mhi_cntrl->nr_irqs),
++		mhi_cntrl->nr_irqs = min_vectors;
++	} else {
++		mhi_cntrl->nr_irqs = 1 + mhi_cntrl_config->num_events;
++	}
++
++	nr_vectors = pci_alloc_irq_vectors(pdev, min_vectors,
++					   roundup_pow_of_two(mhi_cntrl->nr_irqs),
+ 					   PCI_IRQ_MSIX | PCI_IRQ_MSI);
+ 	if (nr_vectors < 0) {
+ 		dev_err(&pdev->dev, "Error allocating MSI vectors %d\n",
+@@ -1420,6 +1519,11 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
  	unsigned int dma_data_width;
  	int err;
  
@@ -125,17 +188,25 @@ index f73716c82..322e93f3e 100644
  	dev_info(&pdev->dev, "MHI PCI device found: %s\n", info->name);
  
  	/* mhi_pdev.mhi_cntrl must be zero-initialized */
-@@ -1458,6 +1539,13 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+@@ -1458,6 +1562,12 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
  	mhi_cntrl->mru = info->mru_default;
  	mhi_cntrl->name = info->name;
  
-+	if (info == &ckb01_sdx55_info) {
-+		mhi_cntrl->self_boot = true;
-+		mhi_cntrl->no_auto_recovery = true;
-+		mhi_cntrl->defer_net_prepare = true;
++	mhi_cntrl->self_boot = info->self_boot;
++	mhi_cntrl->no_auto_recovery = info->no_auto_recovery;
++	mhi_cntrl->defer_net_prepare = info->defer_net_prepare;
++	if (info->no_auto_recovery)
 +		pm_runtime_forbid(&pdev->dev);
-+	}
 +
  	mhi_pdev->no_m3 = info->no_m3;
  
  	if (!pdev->is_virtfn)
+@@ -1476,7 +1586,7 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+ 	if (err)
+ 		return err;
+ 
+-	err = mhi_pci_get_irqs(mhi_cntrl, mhi_cntrl_config);
++	err = mhi_pci_get_irqs(mhi_cntrl, mhi_cntrl_config, info->fixed_msi);
+ 	if (err)
+ 		return err;
+ 

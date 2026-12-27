@@ -26,8 +26,12 @@ assert pm.index('write_lock_irqsave') < pm.index('MHI_PM_LD_ERR_FATAL_DETECT') <
 assert 'timer_shutdown(' in pm and 'PCI_ERS_RESULT_DISCONNECT' in pm
 assert 'mhi_net_unprepare(' in net and net.count('cancel_delayed_work_sync(&dev->rx_refill)') == 2
 assert '"QMI1", .driver_data = WWAN_PORT_QMI' in ctrl
-for flag in ('self_boot', 'no_auto_recovery', 'defer_net_prepare'):
-    assert f'mhi_cntrl->{flag} = true;' in board
+profile = re.search(r'static const struct mhi_pci_dev_info ckb01_sdx55_info.*?\n};', board, re.S)[0]
+for flag in ('self_boot', 'no_auto_recovery', 'defer_net_prepare', 'fixed_msi'):
+    assert f'.{flag} = true,' in profile
+    if flag != 'fixed_msi':
+        assert f'mhi_cntrl->{flag} = info->{flag};' in board
+assert 'mhi_pci_get_irqs(mhi_cntrl, mhi_cntrl_config, info->fixed_msi)' in board
 assert '.fw =' not in board and '.edl =' not in board
 channels = re.findall(r'MHI_CHANNEL_CONFIG_(\w+)\((\d+), "(\w+)", (\d+), (\d+)\)', board)
 expected = []

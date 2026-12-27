@@ -17,6 +17,9 @@ refs before posting. Review on the primary tree and regenerate the other
 queues after rebasing. The queues have different context lines. CI compares
 their additions and removals. Apply exactly one queue per tree.
 
+See the [review and test record in Chinese](docs/review-zh.md) for the failure analysis,
+comparison devices and outstanding hardware checks.
+
 ## Review order
 
 1. Only accept AMSS at power-up on a self-booting modem.
@@ -44,6 +47,8 @@ Run in this repo with clang, LLVM, lld and the usual Linux build tools.
 scripts/verify-series.py
 scripts/replay.sh mhi-next ../linux-mhi-air5
 scripts/replay.sh net-next ../linux-net-air5
+python3 tests/policy.py ../linux-mhi-air5
+python3 tests/policy.py ../linux-net-air5
 root=$PWD
 (cd ../linux-mhi-air5 && ARCH=arm64 LLVM=1 "$root/scripts/compile-series.sh" "$root/logs/mhi")
 (cd ../linux-net-air5 && ARCH=arm64 LLVM=1 "$root/scripts/compile-series.sh" "$root/logs/net")

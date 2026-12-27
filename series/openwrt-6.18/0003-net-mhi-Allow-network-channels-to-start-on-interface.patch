@@ -1,4 +1,4 @@
-From 4856974e073174a6fa421c49ce149f0c45171dd8 Mon Sep 17 00:00:00 2001
+From 2ad4b83e1d79c6a516d4baedcd899dbc3ef23c13 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
 Date: Sun, 27 Dec 2026 00:29:01 +0800
 Subject: [RFC PATCH 3/5] net: mhi: Allow network channels to start on

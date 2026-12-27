@@ -1,4 +1,4 @@
-From 06a3470c42da9739663e02681d3139c8a353e7bb Mon Sep 17 00:00:00 2001
+From 68aaa9610f1aea76b2a9dd7539e10d53f0e42ff6 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
 Date: Sun, 27 Dec 2026 00:29:01 +0800
 Subject: [RFC PATCH 4/5] net: wwan: mhi: Match the secondary QMI1 control
