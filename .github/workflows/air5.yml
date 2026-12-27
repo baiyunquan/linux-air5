@@ -129,7 +129,8 @@ jobs:
         working-directory: linux
         run: |
           set -o pipefail
-          git diff --check HEAD~4 HEAD | tee ../logs/whitespace.log || echo "::warning::Whitespace warnings"
+          patches=(../series/"$TREE"/*.patch)
+          git diff --check "HEAD~${#patches[@]}" HEAD | tee ../logs/whitespace.log || echo "::warning::Whitespace warnings"
           scripts/checkpatch.pl --strict --no-signoff ../series/"$TREE"/*.patch \
             2>&1 | tee ../logs/checkpatch.log || echo "::warning::Inspect checkpatch.log"
           scripts/get_maintainer.pl --no-git --no-git-fallback ../series/"$TREE"/*.patch \

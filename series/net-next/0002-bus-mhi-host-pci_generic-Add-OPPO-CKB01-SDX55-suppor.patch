@@ -1,0 +1,98 @@
+From b39f56e61b93d5162eeacd58495cc721cea2c43c Mon Sep 17 00:00:00 2001
+From: baiyunquan <liaic@outlook.com>
+Date: Sun, 27 Dec 2026 18:50:00 +0800
+Subject: [RFC PATCH 2/2] bus: mhi: host: pci_generic: Add OPPO CKB01 SDX55
+ support
+
+The SoftBank Air 5 has a soldered SDX55 sharing its PCI and subsystem
+IDs (17cb:0306 / 17cb:010c) with a Foxconn modem. Match both the
+devicetree machine compatible and PCI ID pair so other systems keep the
+Foxconn profile.
+
+The modem boots from its own NAND flash into AMSS before the host
+probes PCIe and supervises the host over MHI. Reuse the standard 6-ring
+modem_qcom_v2_mhiv_config layout with 16 KiB default MRU, no M3 support,
+and deferred platform recovery instead of host-driven resets.
+
+AI assistance: OpenAI Codex and Antigravity helped restructure and
+update this patch series from the downstream CKB01 implementation.
+---
+ drivers/bus/mhi/host/pci_generic.c | 27 +++++++++++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generic.c
+index f73716c..a370400 100644
+--- a/drivers/bus/mhi/host/pci_generic.c
++++ b/drivers/bus/mhi/host/pci_generic.c
+@@ -12,6 +12,7 @@
+ #include <linux/device.h>
+ #include <linux/mhi.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/pci.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/timer.h>
+@@ -46,6 +47,7 @@
+  * @sideband_wake: Devices using dedicated sideband GPIO for wakeup instead
+  *		   of inband wake support (such as sdx24)
+  * @no_m3: M3 not supported
++ * @no_auto_recovery: Platform supervises recovery
+  * @reset_on_remove: Set true for devices that require SoC during driver removal
+  */
+ struct mhi_pci_dev_info {
+@@ -61,6 +63,7 @@ struct mhi_pci_dev_info {
+ 	unsigned int mru_default;
+ 	bool sideband_wake;
+ 	bool no_m3;
++	bool no_auto_recovery;
+ 	bool reset_on_remove;
+ };
+ 
+@@ -405,6 +408,21 @@ static const struct mhi_pci_dev_info mhi_qcom_sdx65_info = {
+ 	.sideband_wake = false,
+ };
+ 
++static const struct mhi_pci_dev_info ckb01_sdx55_info = {
++	.name = "ckb01-sdx55",
++	.config = &modem_qcom_v2_mhiv_config,
++	.bar_num = MHI_PCI_DEFAULT_BAR_NUM,
++	.dma_data_width = 32,
++	.mru_default = 16384,
++	.no_m3 = true,
++	.no_auto_recovery = true,
++};
++
++static const struct pci_device_id ckb01_sdx55_ids[] = {
++	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_QCOM, 0x0306, PCI_VENDOR_ID_QCOM, 0x010c) },
++	{ }
++};
++
+ static const struct mhi_pci_dev_info mhi_qcom_sdx55_info = {
+ 	.name = "qcom-sdx55m",
+ 	.fw = "qcom/sdx55m/sbl1.mbn",
+@@ -1420,6 +1438,11 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+ 	unsigned int dma_data_width;
+ 	int err;
+ 
++	/* The same PCI and subsystem IDs are also used by Foxconn. */
++	if (of_machine_is_compatible("oppo,ckb01") &&
++	    pci_match_id(ckb01_sdx55_ids, pdev))
++		info = &ckb01_sdx55_info;
++
+ 	dev_info(&pdev->dev, "MHI PCI device found: %s\n", info->name);
+ 
+ 	/* mhi_pdev.mhi_cntrl must be zero-initialized */
+@@ -1458,6 +1481,10 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+ 	mhi_cntrl->mru = info->mru_default;
+ 	mhi_cntrl->name = info->name;
+ 
++	mhi_cntrl->no_auto_recovery = info->no_auto_recovery;
++	if (info->no_auto_recovery)
++		pm_runtime_forbid(&pdev->dev);
++
+ 	mhi_pdev->no_m3 = info->no_m3;
+ 
+ 	if (!pdev->is_virtfn)
+-- 
+2.56.1
+

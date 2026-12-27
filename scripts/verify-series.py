@@ -10,7 +10,7 @@ root = Path(__file__).resolve().parents[1]
 
 def series(tree):
     patches = sorted((root / 'series' / tree).glob('*.patch'))
-    assert [p.name[:4] for p in patches] == [f'{i:04}' for i in range(1, 5)]
+    assert [p.name[:4] for p in patches] == [f'{i:04}' for i in range(1, 3)]
     return [[s for s in p.read_text().splitlines()
              if s.startswith(('+', '-')) and not s.startswith(('+++', '---'))]
             for p in patches]
@@ -19,32 +19,23 @@ def series(tree):
 changes = series('mhi-next')
 for target in ('net-next', 'openwrt-6.18'):
     assert changes == series(target), f'{target} changed lines differ'
-boot, pm, net, board = ['\n'.join(s[1:] for s in p if s.startswith('+'))
-                        for p in changes]
-assert 'current_ee != MHI_EE_AMSS' in boot
+pm, board = ['\n'.join(s[1:] for s in p if s.startswith('+'))
+             for p in changes]
 assert pm.index('write_lock_irqsave') < pm.index('MHI_PM_LD_ERR_FATAL_DETECT') < pm.index('write_unlock_irqrestore')
 assert 'timer_shutdown(' in pm and 'PCI_ERS_RESULT_DISCONNECT' in pm
-assert 'mhi_net_unprepare(' in net and net.count('cancel_delayed_work_sync(&dev->rx_refill)') == 2
-assert '"QMI1"' not in board
+assert 'self_boot' not in pm
+for forbidden in ('self_boot', 'defer_net_prepare', 'fixed_msi',
+                  'CKB01_EVENT', 'CKB01_OFFLOAD', '"QMI1"', '.fw =', '.edl ='):
+    assert forbidden not in board, f'unexpected {forbidden!r} in board patch'
 profile = re.search(r'static const struct mhi_pci_dev_info ckb01_sdx55_info.*?\n};', board, re.S)[0]
-for flag in ('self_boot', 'no_auto_recovery', 'defer_net_prepare', 'fixed_msi'):
-    assert f'.{flag} = true,' in profile
-    if flag != 'fixed_msi':
-        assert f'mhi_cntrl->{flag} = info->{flag};' in board
-assert 'mhi_pci_get_irqs(mhi_cntrl, mhi_cntrl_config, info->fixed_msi)' in board
-assert '.fw =' not in board and '.edl =' not in board
-channels = re.findall(r'MHI_CHANNEL_CONFIG_(\w+)\((\d+), "(\w+)", (\d+), (\d+)\)', board)
-expected = []
-for name, ul, er, dl_er in [('DIAG', 4, 1, 3), ('QMI', 14, 1, 2),
-                            ('IPCR', 20, 2, 2), ('IP_SW0', 46, 4, 5), ('IP_HW0', 100, 6, 7)]:
-    hw = ul == 100
-    expected += [('HW_UL' if hw else 'UL', str(ul), name, '512' if hw else '64', str(er)),
-                 ('HW_DL' if hw else 'DL', str(ul+1), name, '1024' if hw else '64', str(dl_er))]
-assert channels == expected
-rings = re.findall(r'^\s*CKB01_(?:EVENT|OFFLOAD)\((.+)\),', board, re.M)
-assert len(rings) == 14 and [rings[i] for i in (8, 12, 13)] == ['102', '107', '108']
-assert [int(r.split(', ')[2]) for r in rings if ',' in r] == [1, 2, 3, 4, 5, 6, 5, 6, 7, 8, 9]
-assert 'CTRL' in rings[0] and board.count('info = &ckb01_sdx55_info;') == 1
+for expected_line in ('.config = &modem_qcom_v2_mhiv_config,',
+                      '.mru_default = 16384,',
+                      '.no_m3 = true,',
+                      '.no_auto_recovery = true,'):
+    assert expected_line in profile, f'missing {expected_line!r} in ckb01_sdx55_info'
+assert 'mhi_cntrl->no_auto_recovery = info->no_auto_recovery;' in board
+assert 'pm_runtime_forbid(&pdev->dev);' in board
+assert board.count('info = &ckb01_sdx55_info;') == 1
 ids = re.search(r'static const struct pci_device_id ckb01_sdx55_ids.*?\n};', board, re.S)[0]
 guard = re.search(r'if \(of_machine_is_compatible.*?info = &ckb01_sdx55_info;', board, re.S)[0]
 test = r'''
@@ -86,4 +77,4 @@ for needle in ('"^oppo,.*":', '- oppo,ckb01', 'v2m0: v2m@0',
                'qcom,qca8075-package', 'reset-gpios = <&tlmm 37 GPIO_ACTIVE_LOW>;',
                'reset-gpios = <&tlmm 58 GPIO_ACTIVE_LOW>;'):
     assert needle in dt_text, f'missing {needle!r} in dt-qcom series'
-print('Three MHI/net series agree and dt-qcom series verified. Checked 10 channels, 14 slots and 32 machine/PCI combinations.')
+print('Three MHI 2-patch series agree (modem_qcom_v2_mhiv_config 6-ring) and dt-qcom series verified. Checked 32 machine/PCI combinations.')

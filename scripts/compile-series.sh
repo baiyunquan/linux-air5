@@ -11,7 +11,8 @@ make_args=()
 cfg=${KBUILD_OUTPUT:+$KBUILD_OUTPUT/}.config
 
 tip=$(git rev-parse HEAD)
-base=$(git rev-parse HEAD~4)
+patches=("$root/series/${TREE:-mhi-next}"/*.patch)
+base=$(git rev-parse "HEAD~${#patches[@]}")
 mapfile -t commits < <(git rev-list --reverse "$base..$tip")
 objects=(drivers/bus/mhi/host/ drivers/net/mhi_net.o)
 git switch --detach "$base"

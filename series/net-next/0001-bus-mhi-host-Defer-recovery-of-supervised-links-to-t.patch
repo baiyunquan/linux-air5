@@ -1,7 +1,7 @@
-From df1d9f8c5fb771dfd322951f7ce9f4d3947245ee Mon Sep 17 00:00:00 2001
+From 47b268f46b9fdf9b0468b956f8429fa26273c716 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
-Date: Sun, 27 Dec 2026 09:15:31 +0800
-Subject: [RFC PATCH 2/4] bus: mhi: host: Defer recovery of supervised links to
+Date: Sun, 27 Dec 2026 18:50:00 +0800
+Subject: [RFC PATCH 1/2] bus: mhi: host: Defer recovery of supervised links to
  the platform
 
 The embedded SDX55 supervises the application processor over MHI.
@@ -28,7 +28,7 @@ AI assistance: OpenAI Codex helped restructure the downstream patch.
  5 files changed, 100 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/bus/mhi/host/init.c b/drivers/bus/mhi/host/init.c
-index fd3050889..eb6a43921 100644
+index fd30508..eb6a439 100644
 --- a/drivers/bus/mhi/host/init.c
 +++ b/drivers/bus/mhi/host/init.c
 @@ -121,6 +121,9 @@ static ssize_t soc_reset_store(struct device *dev,
@@ -42,7 +42,7 @@ index fd3050889..eb6a43921 100644
  	return count;
  }
 diff --git a/drivers/bus/mhi/host/main.c b/drivers/bus/mhi/host/main.c
-index 4d4583962..fd1b4c776 100644
+index 4d45839..fd1b4c7 100644
 --- a/drivers/bus/mhi/host/main.c
 +++ b/drivers/bus/mhi/host/main.c
 @@ -173,6 +173,9 @@ void mhi_soc_reset(struct mhi_controller *mhi_cntrl)
@@ -68,7 +68,7 @@ index 4d4583962..fd1b4c776 100644
  		if (mhi_cntrl->rddm_image && mhi_is_active(mhi_cntrl)) {
  			mhi_cntrl->status_cb(mhi_cntrl, MHI_CB_EE_RDDM);
 diff --git a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generic.c
-index ca9ef4aaa..f73716c82 100644
+index ca9ef4a..f73716c 100644
 --- a/drivers/bus/mhi/host/pci_generic.c
 +++ b/drivers/bus/mhi/host/pci_generic.c
 @@ -1106,6 +1106,7 @@ MODULE_DEVICE_TABLE(pci, mhi_pci_id_table);
@@ -180,7 +180,7 @@ index ca9ef4aaa..f73716c82 100644
  	if (test_and_set_bit(MHI_PCI_DEV_SUSPENDED, &mhi_pdev->status))
  		return 0;
  
-@@ -1726,6 +1772,11 @@ static int __maybe_unused mhi_pci_runtime_resume(struct device *dev)
+@@ -1726,6 +1772,11 @@ err_recovery:
  
  static int  __maybe_unused mhi_pci_suspend(struct device *dev)
  {
@@ -203,7 +203,7 @@ index ca9ef4aaa..f73716c82 100644
  	 * device will be in the same state as before freezing, especially if
  	 * the intermediate restore kernel reinitializes MHI device with new
 diff --git a/drivers/bus/mhi/host/pm.c b/drivers/bus/mhi/host/pm.c
-index 2ce9606d9..3d7d6cfe9 100644
+index ced83fb..2bd790c 100644
 --- a/drivers/bus/mhi/host/pm.c
 +++ b/drivers/bus/mhi/host/pm.c
 @@ -772,11 +772,29 @@ int mhi_queue_state_transition(struct mhi_controller *mhi_cntrl,
@@ -236,7 +236,7 @@ index 2ce9606d9..3d7d6cfe9 100644
  	/* skip if controller supports RDDM */
  	if (mhi_cntrl->rddm_image) {
  		dev_dbg(dev, "Controller supports RDDM, skip SYS_ERROR\n");
-@@ -1188,6 +1206,12 @@ int mhi_async_power_up(struct mhi_controller *mhi_cntrl)
+@@ -1182,6 +1200,12 @@ int mhi_async_power_up(struct mhi_controller *mhi_cntrl)
  		TO_MHI_EXEC_STR(current_ee), mhi_state_str(state));
  
  	if (state == MHI_STATE_SYS_ERR) {
@@ -250,7 +250,7 @@ index 2ce9606d9..3d7d6cfe9 100644
  		ret = mhi_poll_reg_field(mhi_cntrl, mhi_cntrl->regs, MHICTRL,
  				 MHICTRL_RESET_MASK, 0, interval_us,
 diff --git a/include/linux/mhi.h b/include/linux/mhi.h
-index d1811408b..79d0d1d68 100644
+index 65e8a39..37877ba 100644
 --- a/include/linux/mhi.h
 +++ b/include/linux/mhi.h
 @@ -381,6 +381,7 @@ struct mhi_controller_config {
@@ -258,18 +258,18 @@ index d1811408b..79d0d1d68 100644
   * @irq_flags: irq flags passed to request_irq (optional)
   * @mru: the default MRU for the MHI device
 + * @no_auto_recovery: Leave fault recovery to the supervising platform
-  * @self_boot: Require an endpoint already running AMSS
   *
   * Fields marked as (required) need to be populated by the controller driver
-@@ -468,6 +469,7 @@ struct mhi_controller {
+  * before calling mhi_register_controller(). For the fields marked as (optional)
+@@ -467,6 +468,7 @@ struct mhi_controller {
  	bool no_m3;
  	unsigned long irq_flags;
  	u32 mru;
 +	bool no_auto_recovery;
- 	bool self_boot;
  };
  
-@@ -721,6 +723,14 @@ enum mhi_ee_type mhi_get_exec_env(struct mhi_controller *mhi_cntrl);
+ /**
+@@ -719,6 +721,14 @@ enum mhi_ee_type mhi_get_exec_env(struct mhi_controller *mhi_cntrl);
   */
  enum mhi_state mhi_get_mhi_state(struct mhi_controller *mhi_cntrl);
  

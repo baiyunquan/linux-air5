@@ -82,7 +82,7 @@ static void start(bool supervised)
 
 int main(void)
 {
-	struct mhi_event_config ev[14] = { [4] = {5}, [5] = {6}, [11] = {9} };
+	struct mhi_event_config ev[6] = { {1}, {2}, {3}, {4}, {5}, {6} };
 	struct mhi_controller_config cfg = { ARRAY_SIZE(ev), ev };
 
 	start(true);
@@ -108,17 +108,17 @@ int main(void)
 	CHECK(c.pm_state == MHI_PM_DISABLE && !wakeups);
 
 	start(true);
-	budget = 8;
-	CHECK(mhi_pci_get_irqs(&c, &cfg, true) == -ENOSPC);
+	budget = 0;
+	CHECK(mhi_pci_get_irqs(&c, &cfg) == -ENOSPC);
 	free(c.irq);
-	budget = 16;
-	CHECK(mhi_pci_get_irqs(&c, &cfg, true) == 0);
-	CHECK(c.nr_irqs >= 10 && ev[4].irq == 5 && ev[5].irq == 6 && ev[11].irq == 9);
+	budget = 8;
+	CHECK(mhi_pci_get_irqs(&c, &cfg) == 0);
+	CHECK(c.nr_irqs == 7 && ev[0].irq == 1 && ev[5].irq == 6);
 	free(c.irq);
 	start(false);
 	budget = 1;
-	CHECK(mhi_pci_get_irqs(&c, &cfg, false) == 0 && c.nr_irqs == 1 && ev[4].irq == 0);
+	CHECK(mhi_pci_get_irqs(&c, &cfg) == 0 && c.nr_irqs == 1 && ev[0].irq == 0 && ev[5].irq == 0);
 	free(c.irq);
-	printf("Reset, SYS_ERR, RDDM, disabled PM, MSI reprobe and generic fallback: %d failures\n", failures);
+	printf("Reset, SYS_ERR, RDDM, disabled PM and 6-ring MSI allocation: %d failures\n", failures);
 	return failures != 0;
 }
