@@ -1,0 +1,30 @@
+From f318c01726ce97f9fd6f96de39325c44f36fa97e Mon Sep 17 00:00:00 2001
+From: baiyunquan <liaic@outlook.com>
+Date: Sun, 27 Dec 2026 10:57:47 +0800
+Subject: [RFC PATCH 2/4] dt-bindings: arm: qcom: Document OPPO CKB01
+
+Document the compatible string for the OPPO CKB01 (SoftBank Air
+Terminal 5), a Qualcomm IPQ8072A-based 5G CPE using the qcom,ipq8074
+SoC compatible.
+
+AI assistance: Antigravity helped draft the binding update from the
+downstream OpenWrt board definition.
+---
+ Documentation/devicetree/bindings/arm/qcom.yaml | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Documentation/devicetree/bindings/arm/qcom.yaml b/Documentation/devicetree/bindings/arm/qcom.yaml
+index 121ca557c..88ebf7a1a 100644
+--- a/Documentation/devicetree/bindings/arm/qcom.yaml
++++ b/Documentation/devicetree/bindings/arm/qcom.yaml
+@@ -147,6 +147,7 @@ properties:
+ 
+       - items:
+           - enum:
++              - oppo,ckb01
+               - qcom,ipq8074-hk01
+               - qcom,ipq8074-hk10-c1
+               - qcom,ipq8074-hk10-c2
+-- 
+2.56.1
+

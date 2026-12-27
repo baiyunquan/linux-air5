@@ -77,4 +77,13 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['cc', '-Wall', '-Werror', '-x', 'c', '-', '-o', exe],
                    input=test, text=True, check=True)
     subprocess.run([exe], check=True)
-print('Three series agree. Checked 12 channels, 14 slots and 32 machine/PCI combinations.')
+
+dt_patches = sorted((root / 'series' / 'dt-qcom').glob('*.patch'))
+assert [p.name[:4] for p in dt_patches] == [f'{i:04}' for i in range(1, 5)]
+dt_text = '\n'.join(p.read_text() for p in dt_patches)
+for needle in ('"^oppo,.*":', '- oppo,ckb01', 'v2m0: v2m@0',
+               'ipq8074-oppo-ckb01.dtb', 'msi-map = <0x0 &v2m0 0x0 0x1000>;',
+               'qcom,qca8075-package', 'reset-gpios = <&tlmm 37 GPIO_ACTIVE_LOW>;',
+               'reset-gpios = <&tlmm 58 GPIO_ACTIVE_LOW>;'):
+    assert needle in dt_text, f'missing {needle!r} in dt-qcom series'
+print('Three MHI/net series agree and dt-qcom series verified. Checked 12 channels, 14 slots and 32 machine/PCI combinations.')

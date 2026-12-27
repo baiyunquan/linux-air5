@@ -8,9 +8,10 @@ this repository.
 
 | Directory under series | Base | Role |
 | --- | --- | --- |
-| mhi-next | mani/mhi mhi-next 2e0e254f0963 | Primary review queue |
+| mhi-next | mani/mhi mhi-next 2e0e254f0963 | Primary MHI/WWAN review queue |
 | net-next | netdev/net-next main 52ea7895c537 | Networking integration |
 | openwrt-6.18 | 6.18.68 after OpenWrt generic patches | USB hardware test build |
+| dt-qcom | mani/mhi mhi-next 2e0e254f0963 | Native DT bindings and ARM64 DTS RFC |
 
 Exact revisions are in [sources.env](sources.env). Refresh the upstream
 refs before posting. Review on the primary tree and regenerate the other
@@ -36,8 +37,10 @@ Hardware parameters come from the OPPO 291 device tree (local extracted FDT
 SHA256 e6cb0aa6c051ade6bf318565db24a3f97b73aa26bc18eec116c2d0ef7b1db9ac)
 and downstream OpenWrt 0950 at 6133451ada22. Keep 14 slot indices including
 offload entries 8/12/13 and shared MSI vectors 5/6. Linux handles RX and
-event priorities itself. The machine DTS and GICv2m route stay in OpenWrt.
-A native Qualcomm binding and DTS series needs separate review.
+event priorities itself. The native Qualcomm DT binding and ARM64 DTS draft lives separately in
+`series/dt-qcom` (vendor prefix, `arm/qcom.yaml`, `ipq8074.dtsi` GICv2m
+label, and `ipq8074-oppo-ckb01.dts`), validated by `.github/workflows/dt.yml`
+with `dt_binding_check` and `CHECK_DTBS=y`.
 
 ## Reproduce
 

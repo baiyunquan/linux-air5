@@ -6,6 +6,7 @@ source "$root/sources.env"
 case "$1" in
     mhi-next) url=$MHI_URL; ref=$MHI_REF; base=$MHI_SHA ;;
     net-next) url=$NET_URL; ref=$NET_REF; base=$NET_SHA ;;
+    dt-qcom)  url=$MHI_URL; ref=$MHI_REF; base=$MHI_SHA ;;
     *) exit 2 ;;
 esac
 mkdir "$2"

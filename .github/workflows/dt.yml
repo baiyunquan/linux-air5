@@ -1,0 +1,91 @@
+name: Devicetree bindings and DTS check
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'series/dt-qcom/**'
+      - 'scripts/replay.sh'
+      - 'scripts/verify-series.py'
+      - 'sources.env'
+      - '.github/workflows/dt.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-air5-dt-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  dt-qcom:
+    name: dt-qcom arm64 bindings and dtbs_check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ARCH: arm64
+      CROSS_COMPILE: aarch64-linux-gnu-
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install DT validation toolchain
+        run: |
+          mkdir -p logs artifacts
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends build-essential flex bison bc \
+            gcc-aarch64-linux-gnu device-tree-compiler python3-venv python3-pip
+          python3 -m venv "$RUNNER_TEMP/dt-venv"
+          "$RUNNER_TEMP/dt-venv/bin/pip" install --upgrade pip
+          "$RUNNER_TEMP/dt-venv/bin/pip" install dtschema yamllint ply
+          echo "$RUNNER_TEMP/dt-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch pinned kernel and apply dt-qcom RFC
+        run: |
+          set -o pipefail
+          scripts/replay.sh dt-qcom linux 2>&1 | tee logs/replay.log
+          scripts/verify-series.py 2>&1 | tee logs/verify.log
+
+      - name: Check patch style and review recipients
+        continue-on-error: true
+        working-directory: linux
+        run: |
+          set -o pipefail
+          git diff --check HEAD~4 HEAD | tee ../logs/whitespace.log
+          scripts/checkpatch.pl --strict --no-signoff ../series/dt-qcom/*.patch \
+            2>&1 | tee ../logs/checkpatch.log
+          scripts/get_maintainer.pl --no-git --no-git-fallback ../series/dt-qcom/*.patch \
+            2>&1 | tee ../logs/maintainers.log
+
+      - name: Run dt_binding_check on modified schemas
+        working-directory: linux
+        run: |
+          set -o pipefail
+          make defconfig 2>&1 | tee ../logs/defconfig.log
+          make -j"$(nproc)" dt_binding_check \
+            DT_SCHEMA_FILES="vendor-prefixes.yaml arm/qcom.yaml" \
+            2>&1 | tee ../logs/dt-binding-check.log
+
+      - name: Build and validate ipq8074-oppo-ckb01.dtb (and hk01 baseline)
+        working-directory: linux
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" W=1 CHECK_DTBS=y qcom/ipq8074-hk01.dtb \
+            2>&1 | tee ../logs/dtbs-check-hk01.log
+          make -j"$(nproc)" W=1 CHECK_DTBS=y qcom/ipq8074-oppo-ckb01.dtb \
+            2>&1 | tee ../logs/dtbs-check-ckb01.log
+          cp arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dtb ../artifacts/
+          sha256sum ../artifacts/ipq8074-oppo-ckb01.dtb | tee ../logs/dtb.sha256
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: dt-qcom-arm64
+          path: |
+            logs/
+            artifacts/
+          if-no-files-found: warn

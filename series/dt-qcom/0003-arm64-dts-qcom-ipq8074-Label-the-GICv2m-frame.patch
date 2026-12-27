@@ -1,0 +1,30 @@
+From 241a0138b8ded2916d2431f7ef5187505a29e87d Mon Sep 17 00:00:00 2001
+From: baiyunquan <liaic@outlook.com>
+Date: Sun, 27 Dec 2026 10:57:47 +0800
+Subject: [RFC PATCH 3/4] arm64: dts: qcom: ipq8074: Label the GICv2m frame
+
+Add a v2m0 phandle label to the existing arm,gic-v2m-frame node under
+intc, matching ipq5018.dtsi and ipq5332.dtsi so board devicetrees can
+route PCIe MSIs through the SoC GICv2m via msi-map.
+
+AI assistance: Antigravity helped prepare this DTS refactor.
+---
+ arch/arm64/boot/dts/qcom/ipq8074.dtsi | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/ipq8074.dtsi b/arch/arm64/boot/dts/qcom/ipq8074.dtsi
+index 75a5ae30d..4d119eed5 100644
+--- a/arch/arm64/boot/dts/qcom/ipq8074.dtsi
++++ b/arch/arm64/boot/dts/qcom/ipq8074.dtsi
+@@ -734,7 +734,7 @@ intc: interrupt-controller@b000000 {
+ 			reg = <0x0b000000 0x1000>, <0x0b002000 0x1000>;
+ 			ranges = <0 0xb00a000 0xffd>;
+ 
+-			v2m@0 {
++			v2m0: v2m@0 {
+ 				compatible = "arm,gic-v2m-frame";
+ 				msi-controller;
+ 				reg = <0x0 0xffd>;
+-- 
+2.56.1
+
