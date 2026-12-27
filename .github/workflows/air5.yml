@@ -2,6 +2,9 @@ name: Linux RFC and Air 5 USB firmware
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'series/dt-qcom/**'
+      - '.github/workflows/dt.yml'
   workflow_dispatch:
 
 permissions:

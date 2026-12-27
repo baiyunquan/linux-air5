@@ -41,7 +41,7 @@ jobs:
             gcc-aarch64-linux-gnu device-tree-compiler python3-venv python3-pip
           python3 -m venv "$RUNNER_TEMP/dt-venv"
           "$RUNNER_TEMP/dt-venv/bin/pip" install --upgrade pip
-          "$RUNNER_TEMP/dt-venv/bin/pip" install dtschema yamllint ply
+          "$RUNNER_TEMP/dt-venv/bin/pip" install dtschema yamllint ply GitPython
           echo "$RUNNER_TEMP/dt-venv/bin" >> "$GITHUB_PATH"
 
       - name: Fetch pinned kernel and apply dt-qcom RFC
@@ -66,9 +66,11 @@ jobs:
         run: |
           set -o pipefail
           make defconfig 2>&1 | tee ../logs/defconfig.log
-          make -j"$(nproc)" dt_binding_check \
-            DT_SCHEMA_FILES="vendor-prefixes.yaml arm/qcom.yaml" \
-            2>&1 | tee ../logs/dt-binding-check.log
+          for schema in vendor-prefixes.yaml arm/qcom.yaml; do
+            echo "=== dt_binding_check: $schema ===" | tee -a ../logs/dt-binding-check.log
+            make -j"$(nproc)" dt_binding_check DT_SCHEMA_FILES="$schema" \
+              2>&1 | tee -a ../logs/dt-binding-check.log
+          done
 
       - name: Build and validate ipq8074-oppo-ckb01.dtb (and hk01 baseline)
         working-directory: linux
