@@ -1,7 +1,6 @@
 name: Linux RFC and Air 5 USB firmware
 on:
   push:
-    branches: [main]
     paths-ignore:
       - 'series/dt-qcom/**'
       - '.github/workflows/dt.yml'
@@ -9,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: linux-air5-${{ github.ref }}
@@ -37,27 +37,79 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install cross toolchain
+
+      - name: Install cross toolchain and ccache
         run: |
-          mkdir -p logs
+          mkdir -p logs .cache/ccache .cache/sparse kbuild
           sudo apt-get update -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends build-essential flex bison bc \
             libelf-dev libssl-dev gcc-aarch64-linux-gnu clang llvm lld pkg-config \
-            dwarves libncurses-dev cpio zstd libdw-dev libcap-dev
+            dwarves libncurses-dev cpio zstd libdw-dev libcap-dev ccache
+          {
+            echo "CCACHE_DIR=$GITHUB_WORKSPACE/.cache/ccache"
+            echo "CCACHE_MAXSIZE=1.5G"
+            echo "CCACHE_COMPRESS=1"
+            echo "CCACHE_COMPRESSLEVEL=6"
+            echo "CCACHE_SLOPPINESS=file_macro,time_macros,include_file_mtime,include_file_ctime"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_NOHASHDIR=1"
+            echo "KBUILD_BUILD_TIMESTAMP=1970-01-01"
+            echo "KBUILD_OUTPUT=$GITHUB_WORKSPACE/kbuild"
+            echo "SPARSE_CACHE_DIR=$GITHUB_WORKSPACE/.cache/sparse"
+            echo "KERNEL_CACHE_PREFIX=air5-kernel-${TREE}-${{ matrix.compiler }}-v1-${{ runner.os }}-"
+            echo "KERNEL_CACHE_KEY=air5-kernel-${TREE}-${{ matrix.compiler }}-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}"
+          } >> "$GITHUB_ENV"
           if [[ "${{ matrix.compiler }}" == clang ]]; then
-            echo LLVM=1 >> "$GITHUB_ENV"
+            {
+              echo "LLVM=1"
+              echo "KMAKE_CC=ccache clang"
+              echo "KMAKE_HOSTCC=ccache clang"
+            } >> "$GITHUB_ENV"
           else
-            echo CROSS_COMPILE=aarch64-linux-gnu- >> "$GITHUB_ENV"
+            {
+              echo "CROSS_COMPILE=aarch64-linux-gnu-"
+              echo "KMAKE_CC=ccache aarch64-linux-gnu-gcc"
+              echo "KMAKE_HOSTCC=ccache gcc"
+            } >> "$GITHUB_ENV"
           fi
+
+      - name: Prune outdated kernel caches at startup
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          scripts/prune-caches.sh startup "$KERNEL_CACHE_PREFIX" 2>&1 | tee logs/cache-prune-startup.log
+
+      - name: Restore shared kernel ccache, sparse and build intermediates
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        continue-on-error: true
+        with:
+          path: |
+            .cache/ccache
+            .cache/sparse
+            kbuild
+          key: ${{ env.KERNEL_CACHE_KEY }}
+          restore-keys: |
+            ${{ env.KERNEL_CACHE_PREFIX }}
+
+      - name: Reset ccache statistics
+        continue-on-error: true
+        run: |
+          ccache -M "$CCACHE_MAXSIZE" -z
+          ccache -s | tee logs/ccache-before.log
+
       - name: Fetch pinned kernel and apply RFC
         run: |
           set -o pipefail
           scripts/replay.sh "$TREE" linux 2>&1 | tee logs/replay.log
+
       - name: Check patch parity, channel layout and PCI matches
         continue-on-error: true
         run: |
           set -o pipefail
           scripts/verify-series.py 2>&1 | tee logs/guard.log || echo "::warning::Review series drift or PCI guards"
+
       - name: Exercise reset, SYS_ERR and MSI allocation in isolation
         continue-on-error: true
         run: |
@@ -66,9 +118,11 @@ jobs:
             echo "::warning::Inspect policy.log before testing on hardware"
             exit 1
           }
+
       - name: Compile baseline and each RFC commit with W=1
         working-directory: linux
         run: ../scripts/compile-series.sh "$GITHUB_WORKSPACE/logs"
+
       - name: Check whitespace, coding style and review recipients
         if: always()
         continue-on-error: true
@@ -80,6 +134,7 @@ jobs:
             2>&1 | tee ../logs/checkpatch.log || echo "::warning::Inspect checkpatch.log"
           scripts/get_maintainer.pl --no-git --no-git-fallback ../series/"$TREE"/*.patch \
             2>&1 | tee ../logs/maintainers.log || echo "::warning::Inspect maintainers.log"
+
       - name: Sparse on MHI and net
         continue-on-error: true
         working-directory: linux
@@ -90,23 +145,44 @@ jobs:
             echo "Sparse incomplete or reported diagnostics" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           }
+
       - name: Compile Linux arm64 Image
         working-directory: linux
         run: |
           set -o pipefail
-          make -j"$(nproc)" Image 2>&1 | tee ../logs/image.log
+          make -j"$(nproc)" O="$KBUILD_OUTPUT" CC="$KMAKE_CC" HOSTCC="$KMAKE_HOSTCC" Image \
+            2>&1 | tee ../logs/image.log
+          mkdir -p arch/arm64/boot
+          cp "$KBUILD_OUTPUT/arch/arm64/boot/Image" arch/arm64/boot/Image
           sha256sum arch/arm64/boot/Image | tee ../logs/image.sha256
+
       - name: Check net-next broad configurations on affected objects
         if: matrix.tree == 'net-next'
         continue-on-error: true
         working-directory: linux
         run: |
           set -o pipefail
+          broad="$GITHUB_WORKSPACE/kbuild-broad"
           for cfg in allyesconfig allmodconfig; do
-            (make "$cfg" && cp .config "../logs/$cfg" && \
-             make -j"$(nproc)" W=1 drivers/bus/mhi/host/ drivers/net/mhi_net.o) \
+            rm -rf "$broad"
+            mkdir -p "$broad"
+            (make O="$broad" CC="$KMAKE_CC" HOSTCC="$KMAKE_HOSTCC" "$cfg" && \
+             cp "$broad/.config" "../logs/$cfg" && \
+             make -j"$(nproc)" O="$broad" CC="$KMAKE_CC" HOSTCC="$KMAKE_HOSTCC" \
+               W=1 drivers/bus/mhi/host/ drivers/net/mhi_net.o) \
                2>&1 | tee "../logs/$cfg.log" || echo "::warning::Inspect $cfg.log"
           done
+          rm -rf "$broad"
+
+      - name: Record ccache stats and trim kernel cache
+        if: always()
+        continue-on-error: true
+        run: |
+          ccache -c
+          ccache -s | tee logs/ccache.log
+          rm -f kbuild/vmlinux kbuild/vmlinux.o kbuild/arch/arm64/boot/Image*
+          du -sh .cache/ccache .cache/sparse kbuild 2>/dev/null | tee logs/cache-size.log || true
+
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -116,6 +192,26 @@ jobs:
             linux/arch/arm64/boot/Image
           if-no-files-found: warn
 
+      - name: Save latest kernel cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            .cache/ccache
+            .cache/sparse
+            kbuild
+          key: ${{ env.KERNEL_CACHE_KEY }}
+
+      - name: Prune superseded kernel caches
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          scripts/prune-caches.sh post-save "$KERNEL_CACHE_PREFIX" "$KERNEL_CACHE_KEY"
+
   firmware:
     name: CKB01 upstream USB initramfs
     runs-on: ubuntu-24.04
@@ -124,8 +220,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+
       - name: Read source pins
         run: cat sources.env >> "$GITHUB_ENV"
+
       - name: Check out the Air 5 build scripts
         uses: actions/checkout@v6
         with:
@@ -151,6 +249,7 @@ jobs:
           sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/az
           sudo apt-get clean
           df -h . | tee logs/disk-cleanup.log
+
       - name: Install OpenWrt build dependencies
         run: |
           mkdir -p logs artifacts
@@ -159,22 +258,90 @@ jobs:
             build-essential bison flex gawk gettext git glibc-source libncurses-dev \
             libssl-dev python3 rsync swig unzip wget zlib1g-dev zstd u-boot-tools \
             device-tree-compiler cpio file bsdextrautils dosfstools mtools fdisk \
-            e2fsprogs clang lld cmake pkg-config
+            e2fsprogs clang lld cmake pkg-config ccache
           df -h .
+
+      - name: Compute shared OpenWrt cache keys
+        run: |
+          set -euo pipefail
+          feeds_hash=$(sha256sum builder/devices/air5-upstream/air5.feeds | awk '{print $1}')
+          tc_hash=$({
+            sha256sum builder/devices/air5-upstream/air5.config builder/devices/air5-upstream/air5.feeds
+            gcc --version | head -n 1
+            echo "CONFIG_CCACHE=y"
+          } | sha256sum | cut -c1-16)
+          patch_hash=$({
+            LC_ALL=C sha256sum series/openwrt-6.18/*.patch scripts/board-package.diff sources.env
+          } | sha256sum | awk '{print $1}')
+          {
+            echo "DL_CACHE_PREFIX=air5-main-dl-${{ runner.os }}-"
+            echo "DL_CACHE_KEY=air5-main-dl-${{ runner.os }}-${OPENWRT_SHA}-${feeds_hash}"
+            echo "TC_CACHE_PREFIX=air5-openwrt-toolchain-v1-${{ runner.os }}-"
+            echo "TC_CACHE_KEY=air5-openwrt-toolchain-v1-${{ runner.os }}-${OPENWRT_SHA}-${tc_hash}"
+            echo "BUILD_CACHE_PREFIX=air5-openwrt-build-v1-${{ runner.os }}-"
+            echo "BUILD_CACHE_KEY=air5-openwrt-build-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}"
+            echo "KERNEL_PATCH_HASH=${patch_hash}"
+            echo "CCACHE_MAXSIZE=2G"
+            echo "CCACHE_COMPRESS=1"
+            echo "CCACHE_COMPRESSLEVEL=6"
+          } >> "$GITHUB_ENV"
+
+      - name: Prune outdated OpenWrt caches at startup
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          scripts/prune-caches.sh startup \
+            "$DL_CACHE_PREFIX" "$TC_CACHE_PREFIX" "$BUILD_CACHE_PREFIX" \
+            2>&1 | tee logs/cache-prune-startup.log
+
+      - name: Restore shared upstream downloads
+        id: restore_dl
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        continue-on-error: true
+        with:
+          path: openwrt/dl
+          key: ${{ env.DL_CACHE_KEY }}
+          restore-keys: |
+            ${{ env.DL_CACHE_PREFIX }}
+
+      - name: Restore shared OpenWrt host tools and toolchain
+        id: restore_toolchain
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        continue-on-error: true
+        with:
+          path: |
+            openwrt/staging_dir/host
+            openwrt/staging_dir/hostpkg
+            openwrt/staging_dir/toolchain-*
+            openwrt/build_dir/host
+            openwrt/build_dir/hostpkg
+          key: ${{ env.TC_CACHE_KEY }}
+          restore-keys: |
+            ${{ env.TC_CACHE_PREFIX }}${{ env.OPENWRT_SHA }}-
+            ${{ env.TC_CACHE_PREFIX }}
+
+      - name: Restore shared OpenWrt ccache and build intermediates
+        id: restore_build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        continue-on-error: true
+        with:
+          path: |
+            openwrt/.ccache
+            openwrt/staging_dir/target-*
+            openwrt/build_dir/target-*
+            openwrt/build_dir/.air5-kernel-patch-hash
+            openwrt/bin/packages
+          key: ${{ env.BUILD_CACHE_KEY }}
+          restore-keys: |
+            ${{ env.BUILD_CACHE_PREFIX }}
 
       - name: Install Linux 6.18 backport and board package
         run: |
           set -o pipefail
           scripts/prepare-openwrt.sh 2>&1 | tee logs/backport.log
           cp sources.env artifacts/
-      - name: Restore upstream downloads
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        continue-on-error: true
-        with:
-          path: openwrt/dl
-          key: air5-main-dl-${{ runner.os }}-${{ env.OPENWRT_SHA }}-${{ hashFiles('builder/devices/air5-upstream/air5.feeds') }}
-          restore-keys: |
-            air5-main-dl-${{ runner.os }}-
 
       - name: Configure board and official feeds
         working-directory: openwrt
@@ -185,8 +352,8 @@ jobs:
           ./scripts/feeds update -a 2>&1 | tee ../logs/feeds.log
           ./scripts/feeds install -a 2>&1 | tee -a ../logs/feeds.log
           cp ../builder/devices/air5-upstream/air5.config .config
-          # Drop completed package build directories, retaining staging and kernel outputs.
-          printf '\nCONFIG_DEVEL=y\nCONFIG_AUTOREMOVE=y\n' >> .config
+          # Enable ccache and drop completed package build trees while retaining staging, toolchain and stamps.
+          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\nCONFIG_AUTOREMOVE=y\n' >> .config
           make defconfig 2>&1 | tee ../logs/defconfig.log
           cp .config ../logs/config.buildinfo
           {
@@ -197,11 +364,48 @@ jobs:
           } | tee ../artifacts/source-versions.txt
           cp ../builder/devices/air5-upstream/README.md ../artifacts/
 
+      - name: Sync restored toolchain stamps and invalidate stale kernel intermediates
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.restore_toolchain.outputs.cache-hit }}" == "true" ]] && \
+             [[ -x openwrt/staging_dir/host/bin/ccache ]] && \
+             compgen -G "openwrt/staging_dir/host/stamp/.tools_compile_*" >/dev/null && \
+             compgen -G "openwrt/staging_dir/toolchain-*/stamp/.toolchain_compile" >/dev/null && \
+             compgen -G "openwrt/staging_dir/toolchain-*/stamp/.gcc_final_installed" >/dev/null; then
+            echo "Exact OpenWrt toolchain cache hit; refreshing tools and toolchain stamps."
+            touch openwrt/staging_dir/host/.prepared \
+                  openwrt/staging_dir/host/stamp/.tools_compile_* \
+                  openwrt/staging_dir/toolchain-*/info.mk \
+                  openwrt/staging_dir/toolchain-*/stamp/.gcc_final_installed \
+                  openwrt/staging_dir/toolchain-*/stamp/.toolchain_compile
+            for prep in openwrt/staging_dir/target-*/.prepared; do
+              [[ -e "$prep" ]] && touch "$prep"
+            done
+          else
+            echo "Toolchain cache miss or incomplete; OpenWrt will build tools and toolchain cleanly."
+          fi
+
+          prev_patch_hash=$(cat openwrt/build_dir/.air5-kernel-patch-hash 2>/dev/null || true)
+          if [[ "$prev_patch_hash" != "$KERNEL_PATCH_HASH" ]]; then
+            echo "Kernel patches changed (${prev_patch_hash:-none} -> $KERNEL_PATCH_HASH); cleaning cached kernel tree while keeping ccache and target packages."
+            rm -rf openwrt/build_dir/target-*/linux-qualcommax_ipq807x \
+                   openwrt/staging_dir/target-*/stamp/.target_compile \
+                   openwrt/staging_dir/target-*/stamp/.target_install
+          else
+            echo "Kernel patches unchanged ($KERNEL_PATCH_HASH); keeping cached kernel build intermediates."
+          fi
+          rm -rf openwrt/build_dir/target-*/root-*
+
+          if [[ -x openwrt/staging_dir/host/bin/ccache ]]; then
+            CCACHE_DIR="$PWD/openwrt/.ccache" openwrt/staging_dir/host/bin/ccache -M "$CCACHE_MAXSIZE" -z
+            CCACHE_DIR="$PWD/openwrt/.ccache" openwrt/staging_dir/host/bin/ccache -s | tee logs/ccache-before.log
+          fi
+
       - name: Check board configuration and BDF
         continue-on-error: true
         run: |
           set -o pipefail
-          for key in AUTOREMOVE TARGET_qualcommax_ipq807x_DEVICE_oppo_ckb01 TARGET_ROOTFS_INITRAMFS \
+          for key in AUTOREMOVE CCACHE TARGET_qualcommax_ipq807x_DEVICE_oppo_ckb01 TARGET_ROOTFS_INITRAMFS \
               PACKAGE_ipq-wifi-oppo_ckb01 PACKAGE_ckb01-heartbeat PACKAGE_kmod-mhi-net PACKAGE_kmod-mhi-pci-generic \
               PACKAGE_kmod-qrtr-mhi PACKAGE_kmod-mhi-wwan-ctrl PACKAGE_kmod-rmnet \
               PACKAGE_kmod-ath11k-ahb PACKAGE_ath11k-firmware-ipq8074 PACKAGE_luci \
@@ -218,12 +422,16 @@ jobs:
         id: firmware_build
         run: ../scripts/build-openwrt.sh
 
-      - name: Record remaining space
+      - name: Record remaining space and ccache statistics
         if: always()
         continue-on-error: true
         run: |
           df -h . /tmp | tee logs/disk-after.log
-          du -sh openwrt/{build_dir,staging_dir,dl,bin} 2>/dev/null | tee -a logs/disk-after.log
+          du -sh openwrt/{build_dir,staging_dir,dl,bin,.ccache} 2>/dev/null | tee -a logs/disk-after.log
+          if [[ -x openwrt/staging_dir/host/bin/ccache ]]; then
+            CCACHE_DIR="$PWD/openwrt/.ccache" openwrt/staging_dir/host/bin/ccache -c
+            CCACHE_DIR="$PWD/openwrt/.ccache" openwrt/staging_dir/host/bin/ccache -s | tee logs/ccache.log
+          fi
 
       - name: Preserve raw FIT and check embedded initramfs
         if: always()
@@ -287,3 +495,82 @@ jobs:
             openwrt/bin/targets/qualcommax/ipq807x/*.buildinfo
             openwrt/logs/
           if-no-files-found: warn
+
+      - name: Prepare OpenWrt build intermediates for caching
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p openwrt/build_dir openwrt/.ccache
+          if [[ "${{ steps.firmware_build.outcome }}" == "success" ]]; then
+            printf '%s\n' "$KERNEL_PATCH_HASH" > openwrt/build_dir/.air5-kernel-patch-hash
+          else
+            rm -f openwrt/build_dir/.air5-kernel-patch-hash
+          fi
+          rm -rf openwrt/build_dir/target-*/root-* \
+                 openwrt/build_dir/target-*/linux-qualcommax_ipq807x/base-files \
+                 openwrt/build_dir/target-*/linux-qualcommax_ipq807x/*-initramfs* \
+                 openwrt/build_dir/target-*/linux-qualcommax_ipq807x/linux-*/usr/initramfs_data.cpio* \
+                 openwrt/build_dir/target-*/linux-qualcommax_ipq807x/linux-*/usr/initramfs_inc_data
+
+      - name: Save shared upstream downloads cache
+        if: always() && steps.restore_dl.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: openwrt/dl
+          key: ${{ env.DL_CACHE_KEY }}
+
+      - name: Check OpenWrt toolchain readiness for caching
+        id: tc_ready
+        if: always() && steps.restore_toolchain.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          if [[ -x openwrt/staging_dir/host/bin/ccache ]] && \
+             compgen -G "openwrt/staging_dir/host/stamp/.tools_compile_*" >/dev/null && \
+             compgen -G "openwrt/staging_dir/toolchain-*/stamp/.toolchain_compile" >/dev/null && \
+             compgen -G "openwrt/staging_dir/toolchain-*/stamp/.gcc_final_installed" >/dev/null; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save shared OpenWrt host tools and toolchain cache
+        if: always() && steps.restore_toolchain.outputs.cache-hit != 'true' && steps.tc_ready.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            openwrt/staging_dir/host
+            openwrt/staging_dir/hostpkg
+            openwrt/staging_dir/toolchain-*
+            openwrt/build_dir/host
+            openwrt/build_dir/hostpkg
+          key: ${{ env.TC_CACHE_KEY }}
+
+      - name: Save latest OpenWrt ccache and build intermediates
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            openwrt/.ccache
+            openwrt/staging_dir/target-*
+            openwrt/build_dir/target-*
+            openwrt/build_dir/.air5-kernel-patch-hash
+            openwrt/bin/packages
+          key: ${{ env.BUILD_CACHE_KEY }}
+
+      - name: Prune superseded OpenWrt caches
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "${{ steps.restore_dl.outputs.cache-hit }}" != "true" ]]; then
+            scripts/prune-caches.sh post-save "$DL_CACHE_PREFIX" "$DL_CACHE_KEY"
+          fi
+          if [[ "${{ steps.restore_toolchain.outputs.cache-hit }}" != "true" && "${{ steps.tc_ready.outputs.ready }}" == "true" ]]; then
+            scripts/prune-caches.sh post-save "$TC_CACHE_PREFIX" "$TC_CACHE_KEY"
+          fi
+          scripts/prune-caches.sh post-save "$BUILD_CACHE_PREFIX" "$BUILD_CACHE_KEY"

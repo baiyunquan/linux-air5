@@ -1,17 +1,18 @@
 name: Devicetree bindings and DTS check
 on:
   push:
-    branches: [main]
     paths:
       - 'series/dt-qcom/**'
       - 'scripts/replay.sh'
       - 'scripts/verify-series.py'
+      - 'scripts/prune-caches.sh'
       - 'sources.env'
       - '.github/workflows/dt.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: linux-air5-dt-${{ github.ref }}
@@ -33,16 +34,61 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Compute DT toolchain cache key
+        run: |
+          mkdir -p logs artifacts "$RUNNER_TEMP/dt-venv"
+          py_ver=$(python3 --version | awk '{print $2}')
+          {
+            echo "DT_CACHE_PREFIX=air5-dt-venv-v1-${{ runner.os }}-"
+            echo "DT_CACHE_KEY=air5-dt-venv-v1-${{ runner.os }}-py${py_ver}"
+          } >> "$GITHUB_ENV"
+
+      - name: Prune outdated DT caches at startup
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          scripts/prune-caches.sh startup "$DT_CACHE_PREFIX" 2>&1 | tee logs/cache-prune-startup.log
+
+      - name: Restore DT validation Python environment
+        id: restore_dt_venv
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/dt-venv
+          key: ${{ env.DT_CACHE_KEY }}
+          restore-keys: |
+            ${{ env.DT_CACHE_PREFIX }}
+
       - name: Install DT validation toolchain
         run: |
-          mkdir -p logs artifacts
           sudo apt-get update -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends build-essential flex bison bc \
             gcc-aarch64-linux-gnu device-tree-compiler python3-venv python3-pip
-          python3 -m venv "$RUNNER_TEMP/dt-venv"
-          "$RUNNER_TEMP/dt-venv/bin/pip" install --upgrade pip
-          "$RUNNER_TEMP/dt-venv/bin/pip" install dtschema yamllint ply GitPython
+          if [[ ! -x "$RUNNER_TEMP/dt-venv/bin/dt-validate" ]]; then
+            python3 -m venv "$RUNNER_TEMP/dt-venv"
+            "$RUNNER_TEMP/dt-venv/bin/pip" install --upgrade pip
+            "$RUNNER_TEMP/dt-venv/bin/pip" install dtschema yamllint ply GitPython
+          fi
           echo "$RUNNER_TEMP/dt-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Save DT validation Python environment
+        if: steps.restore_dt_venv.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/dt-venv
+          key: ${{ env.DT_CACHE_KEY }}
+
+      - name: Prune superseded DT caches
+        if: steps.restore_dt_venv.outputs.cache-hit != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          scripts/prune-caches.sh post-save "$DT_CACHE_PREFIX" "$DT_CACHE_KEY"
 
       - name: Fetch pinned kernel and apply dt-qcom RFC
         run: |
