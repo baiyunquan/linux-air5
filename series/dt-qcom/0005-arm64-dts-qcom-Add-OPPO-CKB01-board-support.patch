@@ -1,30 +1,35 @@
-From 3929f4e854cb7a6131307a98d15763493c7e02e5 Mon Sep 17 00:00:00 2001
+From 421f43394a94e3662bc0cbf3bbec3ea4d1bc24a1 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
 Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] arm64: dts: qcom: Add OPPO CKB01 board support
 
 Add initial devicetree support for the OPPO CKB01 (SoftBank Air
-Terminal 5), a Qualcomm IPQ8072A CPE with 512 MiB RAM, 4 MiB SPI NOR
-using SMEM partitions, two QCA8075 gigabit PHYs behind GPIO37 active-low
-reset, dual USB 3.0 host controllers, eleven IPQ-controlled front-panel
-LEDs (using LED_FUNCTION_SIM for the dedicated SIM indicators), three
-GPIO keys (including the front-panel signal-level button mapped to
-BTN_0), and an embedded Qualcomm SDX55 modem attached to PCIe0.
+Terminal 5), a Qualcomm IPQ8072A CPE with 512 MiB RAM, a PMP8074 SPMI
+PMIC, 4 MiB SPI NOR using SMEM partitions, two QCA8075 gigabit PHYs
+behind GPIO37 active-low reset, dual USB 3.0 host controllers, eleven
+IPQ-controlled front-panel LEDs (using LED_FUNCTION_SIM for the
+dedicated SIM indicators), three GPIO keys with explicit TLMM pull-up
+pinctrl and 60 ms debounce (including the front-panel signal-level
+button mapped to BTN_0), and an embedded Qualcomm SDX55 modem attached
+to PCIe0.
 
 Route PCIe0 MSIs through the existing SoC GICv2m frame via msi-map for
 requester IDs 0x0000..0x0fff (buses 0..15, covering the soldered SDX55 at
 01:00.0 / RID 0x0100) without altering HK01/HK10. Keep GPIO58 PERST# on
-&pcie0_port0/reset-gpios as expected by pcie-qcom. Downstream-only
-Ethernet switch/EDMA and ath11k nodes are omitted until mainline bindings
-and SoC support land.
+&pcie0_port0/reset-gpios as expected by pcie-qcom. PMP8074 presence is
+confirmed on hardware via SPMI VADC/regulator readout, while USB PHY
+supplies stay modeled as always-on/boot-on fixed regulators until the
+exact board schematic rail mapping is verified. Downstream-only Ethernet
+switch/EDMA and ath11k nodes are omitted until mainline bindings and SoC
+support land.
 
 Based on the author's OpenWrt DTS.
 
 AI assistance: Antigravity helped port and schema-align this DTS.
 ---
  arch/arm64/boot/dts/qcom/Makefile             |   1 +
- .../boot/dts/qcom/ipq8074-oppo-ckb01.dts      | 288 ++++++++++++++++++
- 2 files changed, 289 insertions(+)
+ .../boot/dts/qcom/ipq8074-oppo-ckb01.dts      | 318 ++++++++++++++++++
+ 2 files changed, 319 insertions(+)
  create mode 100644 arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dts
 
 diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
@@ -41,10 +46,10 @@ index 88230c4e0..427b2c49c 100644
  dtb-$(CONFIG_ARCH_QCOM)	+= ipq9574-rdp449.dtb
 diff --git a/arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dts b/arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dts
 new file mode 100644
-index 000000000..ed05cf8c2
+index 000000000..94e45c9d5
 --- /dev/null
 +++ b/arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dts
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,318 @@
 +// SPDX-License-Identifier: GPL-2.0-only OR BSD-3-Clause
 +/*
 + * Copyright (c) 2026 baiyunquan <liaic@outlook.com>
@@ -75,28 +80,35 @@ index 000000000..ed05cf8c2
 +
 +	gpio-keys {
 +		compatible = "gpio-keys";
++		pinctrl-0 = <&button_pins>;
++		pinctrl-names = "default";
 +
 +		button-level {
++			debounce-interval = <60>;
++			gpios = <&tlmm 34 GPIO_ACTIVE_LOW>;
 +			label = "level";
 +			linux,code = <BTN_0>;
-+			gpios = <&tlmm 34 GPIO_ACTIVE_LOW>;
 +		};
 +
 +		button-reset {
++			debounce-interval = <60>;
++			gpios = <&tlmm 60 GPIO_ACTIVE_LOW>;
 +			label = "reset";
 +			linux,code = <KEY_RESTART>;
-+			gpios = <&tlmm 60 GPIO_ACTIVE_LOW>;
 +		};
 +
 +		button-wps {
++			debounce-interval = <60>;
++			gpios = <&tlmm 15 GPIO_ACTIVE_LOW>;
 +			label = "wps";
 +			linux,code = <KEY_WPS_BUTTON>;
-+			gpios = <&tlmm 15 GPIO_ACTIVE_LOW>;
 +		};
 +	};
 +
 +	leds {
 +		compatible = "gpio-leds";
++		pinctrl-0 = <&led_pins>;
++		pinctrl-names = "default";
 +
 +		led-mobile-blue {
 +			color = <LED_COLOR_ID_BLUE>;
@@ -266,16 +278,16 @@ index 000000000..ed05cf8c2
 +
 +&qusb_phy_0 {
 +	vdd-supply = <&vreg_usb_0p925>;
-+	vdda-pll-supply = <&vreg_usb_1p8>;
 +	vdda-phy-dpdm-supply = <&vreg_usb_3p3>;
++	vdda-pll-supply = <&vreg_usb_1p8>;
 +
 +	status = "okay";
 +};
 +
 +&qusb_phy_1 {
 +	vdd-supply = <&vreg_usb_0p925>;
-+	vdda-pll-supply = <&vreg_usb_1p8>;
 +	vdda-phy-dpdm-supply = <&vreg_usb_3p3>;
++	vdda-pll-supply = <&vreg_usb_1p8>;
 +
 +	status = "okay";
 +};
@@ -295,6 +307,22 @@ index 000000000..ed05cf8c2
 +};
 +
 +&tlmm {
++	button_pins: button-pins-state {
++		pins = "gpio15", "gpio34", "gpio60";
++		function = "gpio";
++		drive-strength = <8>;
++		bias-pull-up;
++	};
++
++	led_pins: led-pins-state {
++		pins = "gpio0", "gpio3", "gpio11", "gpio14", "gpio16",
++		       "gpio18", "gpio19", "gpio20", "gpio42", "gpio43",
++		       "gpio51";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
 +	mdio_default_state: mdio-state {
 +		mdc-pins {
 +			pins = "gpio68";
@@ -307,6 +335,13 @@ index 000000000..ed05cf8c2
 +			pins = "gpio69";
 +			function = "mdio";
 +			drive-strength = <8>;
++			bias-pull-up;
++		};
++
++		reset-pins {
++			pins = "gpio37";
++			function = "gpio";
++			drive-strength = <2>;
 +			bias-pull-up;
 +		};
 +	};
