@@ -101,17 +101,35 @@ root=$PWD
 
 ## Hardware validation record and RFC cover-letter notes
 
-- **2026-12-30 (`exp/6ring-qcom-v1` and v4 `f467fb2`, OpenWrt Linux 6.18.68 on live OPPO CKB01)**:
-  - PCIe Gen3 x1 link-up, GICv2m 8-vector MSI allocation (`bhi` + 6 event
-    rings), and 6-ring `M0 / MISSION MODE` startup with zero kernel
-    errors or resets.
-  - `IP_SW0` (`mhi_swip0`, `169.254.10.1/24`) bidirectional `ckb01-hb`
-    heartbeat, `ckb01-oem` RPC, `QMI` (ch 14/15) and `IPCR`/QRTR
-    (`qrtr://3`) DMS match, and `DIAG` (ch 4/5, ER 1) EFS HELLO.
-  - `IP_HW0` (ch 100/101) + `rmnet_data0` + QMAPv5: 13.6 MB downloads on
-    `exp/6ring-qcom-v1` (10.02 s, plus post-WDS `mhi_hwip0 down/up`
-    bounce) and v4 `f467fb2` (2.11 s / ~51.6 Mbps on 5G NR SA n41, plus
-    `ifdown/ifup cellular` 1 s reconnect), 0 errors/drops.
+- **2026-12-30 (v6 `b59eb99` + v6.1 `.name` rename to `oppo-ckb01`, CI runs `52739512193` / `52739512299`, OpenWrt Linux 6.18.68 on live OPPO CKB01)**:
+  - Continuous **4h 17m** uptime (`load 0.00`, zero MHI/PCIe/QRTR/rmnet
+    kernel errors or resets); `mhi_pci_get_dev_info()` matched the CKB01
+    override (v6 running image logged pre-rename `ckb01-sdx55`); sysfs
+    `soc_reset` hidden under `/sys/bus/mhi/devices/`.
+  - Runtime PM with upstream `MHI_CB_EE_MISSION_MODE` untouched:
+    `lspci -vvv` confirms `0000:01:00.0` advertises `PME(D0+, D3hot+,
+    D3cold+)` (so `no_m3 = true` is required to prevent runtime
+    autosuspend), and under `no_m3 = true` it reports `control=auto`,
+    `runtime_status=active`, `runtime_active_time=15,469,479 ms`,
+    `runtime_suspended_time=0 ms`, `ASPM Disabled`, `PCI-PM_L1.1-/L1.2-`.
+  - GICv2m 8-vector MSI (`GICv2m: range[mem 0x0b00a000-0x0b00affc],
+    SPI[448:479]`, MSI `Address: 0x0b00a040`, `Data: 0x01c8`, `IRQ 19`
+    for root port PME/AER and `IRQ 61..67` all active), 6-ring `M0 /
+    MISSION MODE`.
+  - `IP_SW0` (`mhi_swip0`) bidirectional `ckb01-hb` heartbeat over 3.5h:
+    138,187 RX packets (8.36 MB) / 144,426 TX packets (6.71 MB), 0 errors /
+    0 drops (`ping 169.254.10.2` 1.35–1.62 ms); `ckb01-oem` RPC, `DIAG`
+    (ch 4/5, ER 1) EFS HELLO (`bad_crc=0`, IRQ 63 `828 -> 832`), and
+    `QMI`/`IPCR` (`qrtr://3`) DMS match.
+  - `IP_HW0` + `rmnet_data0` + QMAPv5 dual-stack IPv4/IPv6: 32,052
+    cumulative `mhi_hwip0` RX frames / 83,114 `rmnet_data0` RX packets
+    (0 errors / 0 drops) and `ifdown/ifup cellular` 1 s reconnect with
+    4/4 IPv4 and 4/4 IPv6 ping pass.
+- **2026-12-30 (earlier `exp/6ring-qcom-v1` and v4 `f467fb2`, OpenWrt Linux 6.18.68)**:
+  - `exp/6ring-qcom-v1`: 13.6 MB download (10.02 s) plus post-WDS
+    `mhi_hwip0 down/up` bounce (5/5 ping pass).
+  - v4 `f467fb2`: 5G NR SA n41 13.6 MB download (2.11 s / ~51.6 Mbps,
+    0 errors / 0 drops).
 - **Open RFC items (put below `---` or in the cover letter when posting)**:
   - Native upstream kernel boot with `ipq8074-oppo-ckb01.dtb` (`msi-map`,
     serial console, USB, PCIe enumeration, GICv2m IRQ allocation, and

@@ -50,7 +50,7 @@ index d44fa6ae4..ad3977482 100644
  };
  
 +static const struct mhi_pci_dev_info mhi_oppo_ckb01_info = {
-+	.name = "ckb01-sdx55",
++	.name = "oppo-ckb01",
 +	.config = &modem_qcom_v2_mhiv_config,
 +	.bar_num = MHI_PCI_DEFAULT_BAR_NUM,
 +	.dma_data_width = 32,

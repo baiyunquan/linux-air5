@@ -173,7 +173,7 @@ of_machine_get_match_data(const struct of_device_id *matches)
 int main(void)
 {{
 	/* Verify OPPO CKB01 profile semantics */
-	assert(!strcmp(mhi_oppo_ckb01_info.name, "ckb01-sdx55"));
+	assert(!strcmp(mhi_oppo_ckb01_info.name, "oppo-ckb01"));
 	assert(mhi_oppo_ckb01_info.config == &modem_qcom_v2_mhiv_config);
 	assert(mhi_oppo_ckb01_info.bar_num == MHI_PCI_DEFAULT_BAR_NUM);
 	assert(mhi_oppo_ckb01_info.dma_data_width == 32);

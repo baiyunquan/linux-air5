@@ -25,6 +25,11 @@
 
 ## 实机验证记录与待核项（OpenWrt Linux 6.18.68）
 
+- **2026-12-30 v6 / v6.1 主分支（Run `52739512193` & `52739512299` / `b59eb99` + v6.1 `.name` 统一为 `oppo-ckb01`，双 CI 全绿 + 4 小时 17 分钟连续实机验收）**：
+  - 连续运行 **4 小时 17 分钟**（`load 0.00`），`dmesg` 零 MHI/PCIe/QRTR/rmnet 报错；`mhi_pci_get_dev_info()` 命中 CKB01 覆盖项（实机运行镜为改名前 `ckb01-sdx55`，v6.1 仅非功能性统一为 `oppo-ckb01` 并补充 `disable_work_sync()` 提交说明）；`soc_reset` 完全隐藏。
+  - **运行时 PM 关键实证**：`lspci -vvv -s 01:00.0` 证实端点宣称 `PME(D0+, D3hot+, D3cold+)`（即 `pci_pme_capable(pdev, PCI_D3hot)` 为真，必须设 `no_m3 = true` 才能阻止 `mhi_pci_probe()` 开启 autosuspend）；回退 `pm_runtime_allow()` 跨设备改动后，`0000:01:00.0` 在 `control = auto` 下保持 `runtime_status = active`，`runtime_active_time = 15,469,479 ms`、`runtime_suspended_time = 0 ms`，`ASPM Disabled`、`PCI-PM_L1.1-/L1.2-`。
+  - **GICv2m MSI 实证**：`GICv2m: range[mem 0x0b00a000-0x0b00affc], SPI[448:479]`，`01:00.0` MSI `Count=8/32`、`Address=0x0b00a040`、`Data=0x01c8`、`Masking=ffffff80`；根端口 `IRQ 19`（`PCIe PME, aerdrv`）与 `IRQ 61–67`（`bhi` + 6 路 MHI 事件环）全部活跃；`mhi_swip0` 双向心跳累计 **RX `138,187` 包（8.36 MB）/ TX `144,426` 包（6.71 MB），0 error / 0 drop**（`ping 169.254.10.2` `1.35–1.62 ms`）；`ckb01-oem exec`、`DIAG(4/5)` EFS HELLO（`bad_crc=0`，IRQ 63 `828 → 832`）与 `QMI14`/`qrtr://3` DMS 均正常。
+  - 蜂窝双栈 IPv4/IPv6（LTE B8，RSRP `-93 dBm`，SNR `7.2 dB`）0% 丢包；累计 `mhi_hwip0` RX **`32,052` 帧** / `rmnet_data0` RX **`83,114` 包**（含 5 秒下载 `+581` 帧 / `+3,340` 包），全程 0 error / 0 drop；`ifdown/ifup cellular` **1 秒恢复双栈在线**；5 GHz HE160、千兆 `lan`/`wan` 与 11 颗 LED 均正常。
 - **2026-12-30 `exp/6ring-qcom-v1`（`2d59c98`）**：6 环 `M0 / MISSION MODE`、8 路 GICv2m MSI、`IP_SW0` 双向 `ckb01-hb` 心跳连续运行 11+ 分钟、WDS 后 `ip link set mhi_hwip0 down && up` 5/5 连通、13,614,829 字节下载 `10.02 s`（0 error / 0 drop）。
-- **2026-12-30 v4 主分支（Run `52699398062` / `f467fb2`）**：`mhi_pci_of_overrides` 命中、`soc_reset` 隐藏、双向心跳 + OEM RPC + 6 环 `DIAG(4/5)` EFS HELLO（`bad_crc=0`）+ 5G NR SA n41 自动双栈、`13,614,829` 字节下载 `2.11 s`（~51.6 Mbps，0 error / 0 drop）、`ifdown/ifup cellular` 1 秒恢复。
-- **投稿前待补齐（写于 Cover Letter / `---` 之后）**：v6 CI 固件上板回归（冷启动 2 次 + 暖启动 3 次 + 无卡 + 拔盘回退 + 原厂未改监护进程心跳证据）、`LOCKDEP`/`DEBUG_ATOMIC_SLEEP`/`KASAN` 实核回归、原生上游内核 + `ipq8074-oppo-ckb01.dtb`（`msi-map`）实机启动、以及 USB PHY 供电轨 / GPIO59 上下拉 / `button-level` 硬件确认。
+- **2026-12-30 v4 主分支（Run `52699398062` / `f467fb2`）**：5G NR SA n41 自动双栈、`13,614,829` 字节下载 `2.11 s`（~51.6 Mbps，0 error / 0 drop）、`ifdown/ifup cellular` 1 秒恢复。
+- **投稿前待补齐（已写入本地 Cover Letter 草稿）**：额外 2 次冷启动 + 3 次暖启动 + 无卡 + 拔盘回退 + 原厂未改监护进程心跳证据、`LOCKDEP`/`DEBUG_ATOMIC_SLEEP`/`KASAN` 实核回归、原生上游内核 + `ipq8074-oppo-ckb01.dtb`（`msi-map`）实机启动、以及 USB PHY 供电轨 / GPIO59 上下拉 / `button-level` 硬件确认。

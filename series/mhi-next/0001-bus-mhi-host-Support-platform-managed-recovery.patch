@@ -18,6 +18,11 @@ mastering before non-graceful teardown, and omits driver-initiated reset
 and re-initialization in PCI reset/AER callbacks. Normal unbind and
 pci_driver.shutdown continue to follow standard lifecycle handling.
 
+Also switch mhi_pci_remove() from cancel_work_sync() to
+disable_work_sync() and disable recovery_work on the probe power-up
+error path so fault callbacks cannot re-queue recovery work during
+teardown.
+
 AI assistance: Antigravity helped refactor the fault lifecycle, ABI
 update, and host unit tests from the downstream CKB01 implementation.
 ---
