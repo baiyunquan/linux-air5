@@ -276,7 +276,7 @@ jobs:
           } | sha256sum | awk '{print $1}')
           {
             echo "DL_CACHE_PREFIX=air5-main-dl-${{ runner.os }}-"
-            echo "DL_CACHE_KEY=air5-main-dl-${{ runner.os }}-${OPENWRT_SHA}-${feeds_hash}"
+            echo "DL_CACHE_KEY=air5-main-dl-${{ runner.os }}-${OPENWRT_SHA}-${feeds_hash}-modem"
             echo "TC_CACHE_PREFIX=air5-openwrt-toolchain-v1-${{ runner.os }}-"
             echo "TC_CACHE_KEY=air5-openwrt-toolchain-v1-${{ runner.os }}-${OPENWRT_SHA}-${tc_hash}"
             echo "BUILD_CACHE_PREFIX=air5-openwrt-build-v1-${{ runner.os }}-"
@@ -353,8 +353,22 @@ jobs:
           ./scripts/feeds update -a 2>&1 | tee ../logs/feeds.log
           ./scripts/feeds install -a 2>&1 | tee -a ../logs/feeds.log
           cp ../builder/devices/air5-upstream/air5.config .config
-          # Enable ccache and drop completed package build trees while retaining staging, toolchain and stamps.
-          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\nCONFIG_AUTOREMOVE=y\n' >> .config
+          # Enable Air 5 modem/LuCI/OEM test packages plus ccache and build-tree autoremove.
+          printf '%s\n' \
+            '' \
+            'CONFIG_DEVEL=y' \
+            'CONFIG_CCACHE=y' \
+            'CONFIG_AUTOREMOVE=y' \
+            'CONFIG_PACKAGE_ckb01-modem=y' \
+            'CONFIG_PACKAGE_luci-app-ckb01-modem=y' \
+            'CONFIG_PACKAGE_ckb01-oem-tools=y' \
+            'CONFIG_PACKAGE_libsqlite3=y' \
+            'CONFIG_PACKAGE_libubus=y' \
+            'CONFIG_PACKAGE_libubox=y' \
+            'CONFIG_PACKAGE_libblobmsg-json=y' \
+            'CONFIG_PACKAGE_libffi=y' \
+            'CONFIG_PACKAGE_adb=y' \
+            'CONFIG_PACKAGE_coreutils-timeout=y' >> .config
           make defconfig 2>&1 | tee ../logs/defconfig.log
           cp .config ../logs/config.buildinfo
           {
@@ -410,7 +424,9 @@ jobs:
               PACKAGE_ipq-wifi-oppo_ckb01 PACKAGE_ckb01-heartbeat PACKAGE_kmod-mhi-net PACKAGE_kmod-mhi-pci-generic \
               PACKAGE_kmod-qrtr-mhi PACKAGE_kmod-mhi-wwan-ctrl PACKAGE_kmod-rmnet \
               PACKAGE_kmod-ath11k-ahb PACKAGE_ath11k-firmware-ipq8074 PACKAGE_luci \
-              PACKAGE_qmi-utils LIBQMI_WITH_QRTR_GLIB LIBQMI_COLLECTION_FULL; do
+              PACKAGE_qmi-utils LIBQMI_WITH_QRTR_GLIB LIBQMI_COLLECTION_FULL \
+              PACKAGE_ckb01-modem PACKAGE_luci-app-ckb01-modem PACKAGE_ckb01-oem-tools \
+              PACKAGE_adb PACKAGE_coreutils-timeout; do
             grep -Fxq "CONFIG_$key=y" openwrt/.config || echo "::warning::Missing CONFIG_$key"
           done
           python3 builder/scripts/ckb01-bdf.py --check \
@@ -454,7 +470,7 @@ jobs:
             -type f -path '*/linux-*/usr/initramfs_inc_data' | sort)
           printf '%s\n' "${ramdisks[@]}" >> logs/inventory.log
           test "${#ramdisks[@]}" -eq 1
-          python3 builder/scripts/ckb01-fit.py "${fits[0]}" --upstream \
+          python3 scripts/verify-air5-fit.py "${fits[0]}" \
             --initramfs "${ramdisks[0]}" --output artifacts 2>&1 | tee logs/verify.log
           cmp "${fits[0]}" artifacts/uimage-initramfs.itb
 
