@@ -5,20 +5,24 @@ source sources.env
 test "$(git -C openwrt rev-parse HEAD)" = "$OPENWRT_SHA"
 test "$(git -C builder rev-parse HEAD)" = "$BUILDER_SHA"
 dst=openwrt/target/linux/qualcommax/patches-6.18
-old=$dst/0950-bus-mhi-host-support-self-booted-ckb01-sdx55.patch
-echo "2c18b81235cb2b322a47d36e674d527d63b700dbfd267c5e1199fb4c9cc60994  $old" | sha256sum -c -
 patches=(series/openwrt-6.18/*.patch)
 test "${#patches[@]}" -eq 2
-git -C openwrt apply ../scripts/board-package.diff
+if ! grep -q 'oppo_ckb01' openwrt/package/firmware/ipq-wifi/Makefile; then
+    git -C openwrt apply ../scripts/board-package.diff
+fi
 python3 builder/scripts/ckb01-bdf.py --output openwrt/package/firmware/ipq-wifi/src/board-oppo_ckb01.ipq8074
+rm -f "$dst"/0950-*.patch
+idx=1
 for p in "${patches[@]}"; do
-    cp "$p" "$dst/0950-${p##*/}"
+    base="${p##*/}"
+    name="${base#[0-9][0-9][0-9][0-9]-}"
+    cp "$p" "$dst/$(printf '0950-%02d-%s' "$idx" "$name")"
+    idx=$((idx + 1))
 done
-rm "$old"
 
 # Stage Air 5 modem packages from pinned builder for full hardware testing.
-# Keep OpenWrt's upstream ckb01-heartbeat (bidirectional ckb01-hb) as the sole
-# owner of /etc/init.d/ckb01-heartbeat to avoid package file conflicts.
+# Keep OpenWrt's upstream ckb01-heartbeat as the sole owner of
+# /etc/init.d/ckb01-heartbeat to avoid package file conflicts.
 mkdir -p openwrt/package/ckb01
 for pkg in ckb01-modem luci-app-ckb01-modem ckb01-oem-tools; do
     rsync -a --delete "builder/packages/$pkg/" "openwrt/package/ckb01/$pkg/"

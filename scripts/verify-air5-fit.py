@@ -84,11 +84,18 @@ def verify_initramfs(cf, initramfs: Path, kernel: bytes, builder_dir: Path):
     entries = cf.archive_entries(data)
     paths = set(entries)
 
-    # Upstream OpenWrt base + bidirectional ckb01-hb + ath11k wireless BDF
+    # Upstream OpenWrt base + bidirectional ckb01-heartbeat + ath11k wireless BDF
     for name in cf.UPSTREAM_FILES:
         cf.require(name in paths, f"initramfs is missing {name}")
-    cf.require(b"oppo,ckb01)" in entries["etc/hotplug.d/firmware/11-ath11k-caldata"],
-               "CKB01 caldata hotplug case missing")
+    caldata = entries["etc/hotplug.d/firmware/11-ath11k-caldata"]
+    cf.require(b"oppo,ckb01)" in caldata, "CKB01 caldata hotplug case missing")
+    cf.require(b"mkdir -p" in caldata and b"xor(" in caldata,
+               "CKB01 caldata hotplug must create parent dir and use fast xor() check")
+    hb_defaults = entries["etc/uci-defaults/98-ckb01-heartbeat"]
+    cf.require(b"firewall.sdx55=zone" in hb_defaults and
+               b"firewall.ckb01_heartbeat.src='sdx55'" in hb_defaults and
+               b"firewall.ckb01_heartbeat.src='*'" not in hb_defaults,
+               "CKB01 heartbeat firewall rule must be scoped to dedicated sdx55 zone")
     for name in cf.RADIO_FILES:
         cf.require(bool(entries.get(name)), f"wireless initramfs is missing or has empty {name}")
     cf.require(hashlib.sha256(entries.get(cf.BDF_PATH, b"")).hexdigest() == cf.BDF_SHA256,

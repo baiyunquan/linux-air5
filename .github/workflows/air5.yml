@@ -402,8 +402,9 @@ jobs:
 
           prev_patch_hash=$(cat openwrt/build_dir/.air5-kernel-patch-hash 2>/dev/null || true)
           if [[ "$prev_patch_hash" != "$KERNEL_PATCH_HASH" ]]; then
-            echo "Kernel patches changed (${prev_patch_hash:-none} -> $KERNEL_PATCH_HASH); cleaning cached kernel tree while keeping ccache and target packages."
+            echo "Kernel patches changed (${prev_patch_hash:-none} -> $KERNEL_PATCH_HASH); cleaning cached kernel and heartbeat trees while keeping ccache and target packages."
             rm -rf openwrt/build_dir/target-*/linux-qualcommax_ipq807x \
+                   openwrt/build_dir/target-*/ckb01-heartbeat* \
                    openwrt/staging_dir/target-*/stamp/.target_compile \
                    openwrt/staging_dir/target-*/stamp/.target_install
           else
