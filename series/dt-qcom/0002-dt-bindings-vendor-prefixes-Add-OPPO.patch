@@ -1,6 +1,6 @@
-From 52cc955e7f9169c3d9ecce8c9d7519ef25a61498 Mon Sep 17 00:00:00 2001
+From cee1ec38929292c3b841f79d9e942234bf8a89ee Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
-Date: Wed, 30 Dec 2026 19:00:00 +0800
+Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] dt-bindings: vendor-prefixes: Add OPPO
 
 Add the vendor prefix for Guangdong OPPO Mobile Telecommunications

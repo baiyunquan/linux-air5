@@ -1,6 +1,6 @@
-From 044f555b0bcff6eaa5ff89cc768604a33e06f8e9 Mon Sep 17 00:00:00 2001
+From 0d5c43e1f365d2d9743e802f1950e9d442fd775c Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
-Date: Wed, 30 Dec 2026 19:00:00 +0800
+Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] arm64: dts: qcom: ipq8074: Label the GICv2m frame
 
 Add a v2m0 phandle label to the existing arm,gic-v2m-frame node under

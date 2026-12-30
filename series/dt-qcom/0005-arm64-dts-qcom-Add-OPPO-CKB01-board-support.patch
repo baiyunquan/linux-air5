@@ -1,6 +1,6 @@
-From a7f9aaa8496e1af308a659737554988ef1490e2b Mon Sep 17 00:00:00 2001
+From 3929f4e854cb7a6131307a98d15763493c7e02e5 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
-Date: Wed, 30 Dec 2026 19:00:00 +0800
+Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] arm64: dts: qcom: Add OPPO CKB01 board support
 
 Add initial devicetree support for the OPPO CKB01 (SoftBank Air
@@ -8,7 +8,7 @@ Terminal 5), a Qualcomm IPQ8072A CPE with 512 MiB RAM, 4 MiB SPI NOR
 using SMEM partitions, two QCA8075 gigabit PHYs behind GPIO37 active-low
 reset, dual USB 3.0 host controllers, eleven IPQ-controlled front-panel
 LEDs (using LED_FUNCTION_SIM for the dedicated SIM indicators), three
-GPIO keys (including the front-panel signal-level check button mapped to
+GPIO keys (including the front-panel signal-level button mapped to
 BTN_0), and an embedded Qualcomm SDX55 modem attached to PCIe0.
 
 Route PCIe0 MSIs through the existing SoC GICv2m frame via msi-map for
@@ -18,23 +18,9 @@ requester IDs 0x0000..0x0fff (buses 0..15, covering the soldered SDX55 at
 Ethernet switch/EDMA and ath11k nodes are omitted until mainline bindings
 and SoC support land.
 
-RFC status and open hardware checks:
-- Hardware testing so far ran on the OpenWrt 6.18.68 board DTS (which
-  uses msi-parent = <&ckb01_msi>, verifies the two LAN/WAN ports and
-  GICv2m SDX55 MSIs); native upstream kernel boot with this DTB and
-  msi-map (serial shell, USB, PCIe enumeration, GICv2m IRQ allocation,
-  and mainline MDIO PHY probe) is still pending before dropping RFC.
-- USB PHY supplies are currently modeled as fixed always-on/boot-on
-  regulators because the factory FDT omits explicit PHY supplies; board
-  power rails, GPIO59 pcie0_wake pull direction (bias-pull-up here and
-  in OpenWrt vs bias-pull-down in the factory FDT), and button-level
-  idle pull-up/debounce still need hardware confirmation.
+Based on the author's OpenWrt DTS.
 
-Ported and re-licensed under GPL-2.0-only OR BSD-3-Clause by the author
-from the downstream OpenWrt ipq8072-ckb01.dts.
-
-AI assistance: Antigravity helped port and schema-align this DTS from
-the downstream OpenWrt ipq8072-ckb01.dts.
+AI assistance: Antigravity helped port and schema-align this DTS.
 ---
  arch/arm64/boot/dts/qcom/Makefile             |   1 +
  .../boot/dts/qcom/ipq8074-oppo-ckb01.dts      | 288 ++++++++++++++++++
