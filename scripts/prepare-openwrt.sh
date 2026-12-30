@@ -4,19 +4,19 @@ set -euo pipefail
 source sources.env
 test "$(git -C openwrt rev-parse HEAD)" = "$OPENWRT_SHA"
 test "$(git -C builder rev-parse HEAD)" = "$BUILDER_SHA"
-dst=openwrt/target/linux/qualcommax/patches-6.18
+dst=openwrt/target/linux/generic/backport-6.18
 patches=(series/openwrt-6.18/*.patch)
 test "${#patches[@]}" -eq 2
 if ! grep -q 'oppo_ckb01' openwrt/package/firmware/ipq-wifi/Makefile; then
     git -C openwrt apply ../scripts/board-package.diff
 fi
 python3 builder/scripts/ckb01-bdf.py --output openwrt/package/firmware/ipq-wifi/src/board-oppo_ckb01.ipq8074
-rm -f "$dst"/0950-*.patch
+rm -f "$dst"/937-*.patch openwrt/target/linux/qualcommax/patches-6.18/0950-*.patch
 idx=1
 for p in "${patches[@]}"; do
     base="${p##*/}"
     name="${base#[0-9][0-9][0-9][0-9]-}"
-    cp "$p" "$dst/$(printf '0950-%02d-%s' "$idx" "$name")"
+    cp "$p" "$dst/$(printf '937-%02d-v7.4-%s' "$idx" "$name")"
     idx=$((idx + 1))
 done
 
@@ -68,4 +68,4 @@ exit 0
 EOF
 chmod 0755 openwrt/files/etc/uci-defaults/99-ckb01-modem
 
-sha256sum "$dst"/0950-*.patch
+sha256sum "$dst"/937-*.patch
