@@ -21,14 +21,16 @@ def extract(name, pattern):
 parts = [
     extract('internal.h', r'^enum mhi_pm_state \{.*?^};'),
     extract('internal.h', r'^#define MHI_PM_DISABLE\s+BIT\(0\).*?^#define MHI_PM_LD_ERR_FATAL_DETECT\s+BIT\(12\)'),
+    extract('internal.h', r'^#define MHI_REG_ACCESS_VALID\(pm_state\).*?MHI_PM_FW_DL_ERR\)\)\)'),
     extract('internal.h', r'^struct mhi_pm_transitions \{.*?^};'),
     extract('pm.c', r'^static const struct mhi_pm_transitions dev_state_transitions\[\].*?^};'),
 ]
 for src, names in [
     ('pm.c', ['mhi_tryset_pm_state', 'mhi_pm_sys_err_handler']),
     ('pci_generic.c', [
-        'mhi_pci_status_cb', 'mhi_pci_recovery_work',
-        'mhi_pci_reset_prepare', 'mhi_pci_reset_done',
+        'mhi_pci_handle_platform_fault', 'mhi_pci_platform_fault_cleanup',
+        'mhi_pci_status_cb', 'mhi_pci_recovery_work', 'health_check',
+        'mhi_pci_remove', 'mhi_pci_reset_prepare', 'mhi_pci_reset_done',
         'mhi_pci_error_detected', 'mhi_pci_suspend',
         'mhi_pci_freeze', 'mhi_pci_get_irqs',
     ]),

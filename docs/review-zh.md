@@ -1,39 +1,43 @@
-# Air 5 Linux 驱动复核 · 2026-12-30（v4 主线化 2 补丁精简版）
+# Air 5 Linux 驱动复核 · 2026-12-30（v5 主线化 3+5 补丁版）
 
-**基于 2026-12-30 实机冷启动验证（`exp/6ring-qcom-v1`）与 SDX55 基带反汇编证据，已将 2 补丁 6 环方案正式合入 `main`，并完成 5 项面向 LKML 审核的架构重构。** 内核开发基线见 [sources.env](../sources.env)。
+**基于 v4 复核意见、2026-12-30 实机冷启动验证与 SDX55 基带反汇编证据，已将 MHI 队列重构为逻辑更清晰、并发与 DMA 生命周期封闭的 3 封补丁（v5），并将原生 Qualcomm DT 队列升级为 5 封补丁（新增 `LED_FUNCTION_SIM` 并对齐上游 DTS 规范）。** 内核开发基线见 [sources.env](../sources.env)。
 
-## 2026-12-30 `exp/6ring-qcom-v1` 实机验证结论（Linux 6.18.68）
+## v4 → v5 核心修复与架构升级
 
-- **PCIe / GICv2m / 6 环 MHI**：`0000:01:00.0` (`17cb:0306` / `17cb:010c`) 准确命中 `ckb01-sdx55`；GICv2m 分配 8 路 MSI（IRQ 61 `bhi` + IRQ 62..67 6 个事件环）；`MHI_CFG: 0x2060080`（`NHWER=2, NER=6, NUMCH=128`）；直接以 `PM state: M0 / Device: Active / EE: MISSION MODE` 稳定运行，证明可彻底删除 `self_boot`、14 环自定义表和 `fixed_msi`。
-- **控制面与监护心跳**：`IP_SW0`（ch 46/47，`mhi_swip0`）双向 `ckb01-hb` 心跳连续运行 11+ 分钟无重启（RX 6,134 / TX 6,118 包，0 错 0 丢，`ping 169.254.10.2` 1.80–3.09 ms）；`QMI`（ch 14/15）与 `IPCR`/QRTR（`qrtr://3`）均返回一致 MPSS 版本。
-- **数据面压测与链路抖动（证明可删除 `defer_net_prepare`）**：
-  - WDA `raw-ip + QMAPv5`（`ep-type=pcie, ep-iface-number=4`, `dl-max-datagrams=20`, `dl-datagram-max-size=16384`）+ `rmnet_data0`（`mux_id 128`）+ WDS 拨号成功。
-  - 在 WDS 连通后执行 `ip link set mhi_hwip0 down && up` 链路抖动，随后 `ping -I rmnet_data0 223.5.5.5` 5/5 通过（37.5–45.2 ms），未触发 GSI CH 0 冻结。
-  - 经 `rmnet_data0` 连续下载 **13,614,829 字节（~13.0 MiB）**（10.02 s，~10.9 Mbps）：`mhi_hwip0` RX `39 → 1,615` 帧（128 槽 Burst 下行环回绕 12+ 圈），`rmnet_data0` RX `40 → 10,004` 包，硬件 MSI IRQ 66/67 正常递增至 `2,996 / 1,432`，**全程 0 error / 0 drop**，无 RM500Q-AE 类 Burst 下行卡死现象；压测后拆除会话 `dmesg` 零告警。
+### 交付物 A：MHI 3 封独立可编译/可二分补丁（`series/{mhi-next,net-next,openwrt-6.18}/`）
 
-## v4 面向 LKML 审核的 5 项重构
+1. **Patch 1/3 — `bus: mhi: host: Support platform-managed recovery`**：
+   - 将 `no_auto_recovery` 重命名为语义更精确的 `platform_managed_recovery`（在 kernel-doc 中写清平台接管故障恢复与复位、主机负责停机、正常解绑与 `pci_driver.shutdown` 仍按常规执行）。
+   - **修复原子上下文睡眠隐患**：`mhi_ctrl_ev_task()`（softirq/tasklet）也能进入 `mhi_pm_sys_err_handler()`，因此将 `mhi_pci_status_cb()` 平台故障分支收敛为原子安全的 `mhi_pci_handle_platform_fault()`（仅 `test_and_set_bit(MHI_PCI_DEV_FAULT)` + 报错 + `queue_work()`），把 `pm_runtime_forbid()` 移至可睡眠的 `mhi_pci_platform_fault_cleanup()`（且在获取 `state_lock` 之外调用，避免锁序耦合）。
+   - **封闭 probe / fault / remove 并发窗口**：引入 `mhi_pdev->state_lock` 串行化启动与停机（锁序严格为 `state_lock -> pm_mutex`）：`mhi_pci_probe()` 持锁完成 `mhi_async_power_up()`、`set_bit(STARTED)` 与仅在 `!MHI_PCI_DEV_FAULT` 时挂定时器；`err_unprepare` 与 `mhi_pci_remove()` 在持锁停机前调用 `disable_work_sync(&mhi_pdev->recovery_work)` 永久阻止晚到回调再入队；`health_check()` 在 `MHI_PCI_DEV_FAULT` 置位后立即退出。
+   - **释放 DMA 内存前显式隔离总线主控**：在 `mhi_pci_platform_fault_cleanup()` 调用非优雅 `mhi_power_down(mhi_cntrl, false)` 与 `mhi_unprepare_after_power_down()` 前，对未断链设备先调用 `pci_clear_master(pdev)` 撤销 PCIe Bus Master DMA，避免跳过 `MHICTRL.RESET` 时端点继续访问已释放的环形缓冲。
+   - **消除 PBL/EDL/PTHRU 重复回调与日志矛盾**：`mhi_intvec_threaded_handler()` 在 `platform_managed_recovery` 下对 `PBL`/`EDL`/`PTHRU` 跳过二次 `mhi_pm_sys_err_handler()`，同时保留配置了 `rddm_image` 时的 RDDM 转储路径；删除 `/* Nothing to do for now */`，`recovery_work` 在平台接管分支直接调用 `mhi_pci_platform_fault_cleanup()` 而不再打印 `"device recovery started"`。
+   - **同步更新稳定 ABI**：同封更新 `Documentation/ABI/stable/sysfs-bus-mhi` 说明 `soc_reset` 在平台接管恢复控制器上不创建（不影响既有控制器）。
 
-1. **移除新导出 API `mhi_report_fatal_error`，直接复用 `mhi_power_down(cntrl, false)`**：
-   - `mhi_pm_sys_err_handler()`（及无 `rddm_image` 的 `MHI_EE_RDDM`）在 `no_auto_recovery` 下仅回调 `status_cb(MHI_CB_SYS_ERROR)`，不再入队 `DEV_ST_TRANSITION_SYS_ERR`；
-   - `mhi_pci_status_cb()` 入队 `recovery_work`，复用主线既有的 `timer_delete` + `mhi_power_down(mhi_cntrl, false)`（`graceful=false` 切入 `MHI_PM_LD_ERR_FATAL_DETECT`，`mhi_pm_disable_transition()` 跳过 `MHICTRL.RESET`，同时干净停止所有 IRQ、tasklet 并注销子设备，不留僵尸网卡）+ `mhi_unprepare_after_power_down()`，随后提前返回，跳过 PCI restore / power-up / function reset；
-   - `mhi_pci_error_detected()` 清理后直接返回 `PCI_ERS_RESULT_DISCONNECT`，`mhi_pci_reset_prepare()`/`mhi_pci_reset_done()` 跳过 `mhi_soc_reset()` 与重初始化；Patch 1 精简至 63 行且 `checkpatch --strict` 零错误零警告。
-2. **电源管理与 `no_auto_recovery` 解耦**：
-   - 在 `mhi_pci_status_cb(MHI_CB_EE_MISSION_MODE)` 补上 `if (!mhi_pdev->no_m3) pm_runtime_allow(&pdev->dev);`（一并修复主线 `qcom-qdu100` 遗漏，删去 `probe` 中多余的 `pm_runtime_forbid()`；若正式向 LKML 投稿时偏好独立 `Fixes:` 补丁，该 2 行可无痛单拆）；
-   - 系统休眠/冬眠拦截拆为 `pci_generic.c` 内部局部标志 `no_suspend`（不污染 `include/linux/mhi.h`），依据基带反汇编实证：SDX55 在 MHI `M0` 下收 `D3hot` 会立刻进入 `SYS_ERR`，而进入 M3 或 freeze 会打断 `IP_SW0` 心跳触发看门狗整板掉电。
-3. **以通用 `mhi_pci_of_overrides[]` 表取代单板硬编码 `if`**：
-   - 沿用主线已为 Surface Pro 5G 建立的 `struct mhi_pci_dev_override`，紧邻 `mhi_pci_dmi_overrides[]` 增加 `mhi_pci_of_overrides[]`（`mhi-next`/`net-next` 使用 `of_machine_get_match_data()`，`openwrt-6.18` 回退循环 `of_machine_is_compatible()`）。
-   - 若维护者更偏好按 PCIe 槽位挂 `&pcie0_port0` 子节点匹配 `pdev->dev.of_node`，Cover Letter 中已说明可切换（权衡点为需额外引入 PCI MHI DT binding）。
-4. **sysfs `soc_reset` 使用 `.is_visible` 隐藏**：
-   - 在 `init.c` 中用带 `.is_visible = mhi_dev_is_visible` 的 `mhi_dev_group` + `__ATTRIBUTE_GROUPS(mhi_dev)` 在 `no_auto_recovery` 时隐藏 `soc_reset`，同时保留 `mhi_soc_reset()` 的 2 行内核态安全防线。
-5. **`mhi_pci_shutdown()` 确认无需绕过 + Commit Message 完备举证**：
-   - 核对 SDX55 `mhi_sm_pcie_event_manager` 后确认 `RESET(0)` / `READY(1)` 均允许 `D3hot`，因此主线 `mhi_pci_shutdown()`（`mhi_power_down(true)` 后进 `D3hot`）天然安全；
-   - Commit Message 预先说明了撞 ID 原因（`17cb:0306 / 17cb:010c`）、`mru_default = 16384` 取值依据（512 MiB 路由、`IP_SW0` 8192 B MTU、16 KiB QMAPv5）及不复用 `mhi_qcom_sdx55_info` 的理由。
+2. **Patch 2/3 — `bus: mhi: host: pci_generic: Support disabling system sleep`**：
+   - 独立拆出 `pci_generic.c` 局部标志 `no_system_sleep`（区分系统睡眠、运行时 PM 与关机），在 `mhi_pci_suspend()` 与 `mhi_pci_freeze()`（同时对应冬眠 `dev_pm_ops.poweroff`）返回 `-EOPNOTSUPP`，不影响 `pci_driver.shutdown`。
+   - **回退 v4 对 `MHI_CB_EE_MISSION_MODE` `pm_runtime_allow()` 的跨设备改动**：保留主线对 `qcom-qdu100` 及其他 `no_m3` 设备的原有运行时 PM 行为，避免在缺乏跨设备实测时引入行为回归。
 
-## CI 固件实测集成
+3. **Patch 3/3 — `bus: mhi: host: pci_generic: Add OPPO CKB01 SDX55 support`**：
+   - 对齐 `pci_generic.c` 局部命名规范：`mhi_oppo_ckb01_info`、`mhi_oppo_ckb01_override_ids`、`mhi_oppo_ckb01_override`、`mhi_pci_of_overrides[]`（保留 `.name = "ckb01-sdx55"` 与 `"oppo,ckb01"`）。
+   - 提取清晰的 `mhi_pci_get_dev_info()` 辅助函数：先尝试 DMI+PCI 覆盖，未同时命中时继续尝试 OF+PCI 覆盖，最后回退原 PCI ID 表（防止 DMI 命中但 PCI 不符时遮挡 OF 覆盖）。
+   - 精简提交说明：明确 `IPQ8072A` 平台、`17cb:0306 / 17cb:010c` 在 `mhi_pci_id_table[]` 中先命中 `mhi_foxconn_sdx55_info` 导致缺少 QMI/IP_SW0、以及 `mru_default = 16384` 对应 16 KiB QMAPv5 聚合上限。
 
-- `CKB01 upstream USB initramfs` 任务在保留主线 `ipq-wifi-oppo_ckb01` BDF 与 `ckb01-heartbeat`（双向 `ckb01-hb`）的同时，从固定 `BUILDER_SHA` 同步构建 `ckb01-modem`、`luci-app-ckb01-modem` 与 `ckb01-oem-tools`（移除 `ckb01-modem` 中与 `ckb01-heartbeat` 冲突的重复 init 脚本）并注入 `cellular` 接口默认配置，便于开机直接完成 LuCI 蜂窝控制台、自动拨号、5G/LTE 信号与 DIAG 完整实测。
+### 交付物 C：Qualcomm 原生 DT 5 封补丁（`series/dt-qcom/`）
 
-## 历史验证与待办
+1. `0001`: `dt-bindings: leds: common: Add LED_FUNCTION_SIM`（新增 `#define LED_FUNCTION_SIM "sim"`，抄送 LED 维护者）。
+2. `0002`: `dt-bindings: vendor-prefixes: Add OPPO`。
+3. `0003`: `dt-bindings: arm: qcom: Document OPPO CKB01`。
+4. `0004`: `arm64: dts: qcom: ipq8074: Label the GICv2m frame`。
+5. `0005`: `arm64: dts: qcom: Add OPPO CKB01 board support`：改用 `function = LED_FUNCTION_SIM`、删除未引用标签 `phy8:`/`phy9:`、重命名 `pcie0_wake_state` / `mdio_default_state`、有其他属性的节点在末尾 `status = "okay";` 前补空行、补全 `Copyright` 与 `model = "OPPO CKB01 (SoftBank Air Terminal 5)"`、并在提交说明中如实列明 `msi-map` RID 范围、USB 供电轨与原生 DTB 尚未实机启动等 RFC 待核事项。
 
-- **原生 DT（交付物 C）**：[series/dt-qcom/](../series/dt-qcom/) 4 封 RFC 补丁与 [.github/workflows/dt.yml](../.github/workflows/dt.yml) 已在 Run `52047993865` 中通过 `dt_binding_check` 与 `W=1 CHECK_DTBS=y`。
-- **正式投稿前仍需补齐**：额外 2 次冷启动与 3 次暖启动首次 EE 记录、lockdep/KASAN 生命周期验证、非 CKB01 Foxconn 回归确认，以及提交人亲自复核 DCO 签署。
+## 测试与验证升级
+
+- `tests/policy.py` & `tests/policy.c`：改为提取内核真实的 `MHI_REG_ACCESS_VALID` 宏，覆盖 POR 启动期早发故障、启动失败回退、原子上下文禁睡断言、PBL/EDL/PTHRU 单次通知与重复中断去重、带/不带 `rddm_image` 的 RDDM、释放前 `pci_clear_master()`、静默断链 `health_check()`、`mhi_pci_remove()` 的 `disable_work_sync()` 永久关停、PCI AER/reset 回调、`no_system_sleep` 与 6 环 MSI 分配。
+- `scripts/verify-series.py`：改为提取并编译运行三棵树中真实的 `mhi_pci_get_dev_info()` 与 `mhi_oppo_ckb01_info`，覆盖 DMI 命中+PCI 命中、DMI 命中+PCI 不符回落至 OF 命中、32 种 OF/PCI 组合及 Foxconn 回退，并验证 Patch 1/2 三树一致与 5 封 `dt-qcom`。
+
+## 实机验证记录（OpenWrt Linux 6.18.68 回移，按版本分开记录）
+
+- **2026-12-30 `exp/6ring-qcom-v1`（`2d59c98`，手动拨号验证）**：6 环 `M0 / MISSION MODE`、8 路 GICv2m MSI、`IP_SW0` 双向 `ckb01-hb` 心跳连续运行 11+ 分钟（RX 6,134 / TX 6,118，0 错 0 丢）、WDS 连通后执行 `ip link set mhi_hwip0 down && up` 链路抖动仍 5/5 连通、13,614,829 字节下载耗时 `10.02 s`（~10.9 Mbps，0 error / 0 drop）。
+- **2026-12-30 v4 主分支（Run `52699398062` / `f467fb2`，含 `ckb01-modem`/`luci-app-ckb01-modem`/`ckb01-oem-tools`）**：`mhi_pci_of_overrides` 命中 `ckb01-sdx55`、`.is_visible` 隐藏 `soc_reset`、双向心跳 + OEM RPC + 6 环 `DIAG(4/5)` EFS HELLO（`bad_crc=0`）+ 5G NR SA n41 自动双栈、`13,614,829` 字节短时下载耗时 `2.11 s`（~51.6 Mbps，0 error / 0 drop）、`ifdown/ifup cellular` 1 秒恢复双栈。
+- **尚未实机验证范围**：v5 固件待新 CI 构建完成上板回归；原生上游内核与 `ipq8074-oppo-ckb01.dtb`（`msi-map`）实机启动、lockdep/DEBUG_ATOMIC_SLEEP/KASAN 实核回归、额外 2 次冷启动 + 3 次暖启动 + 无卡 + 拔盘回退 + 原厂未改监护进程下的心跳验证、以及 `CONFIG_SUSPEND`/`HIBERNATION` 运行期路径均待补齐。
