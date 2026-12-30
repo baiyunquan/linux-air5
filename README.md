@@ -2,48 +2,61 @@
 
 Private development queue for the embedded SDX55. The root repository
 stores reviewable git-format-patch mailboxes and CI. Each replay creates
-an independent Linux git repository with four commits. No worktrees,
-automatic submissions, proprietary blobs or device dumps are needed in
-this repository.
+an independent Linux git repository with two MHI commits (or four DT
+commits under `series/dt-qcom`). No worktrees, automatic submissions,
+proprietary blobs or device dumps are needed in this repository.
 
 | Directory under series | Base | Role |
 | --- | --- | --- |
-| mhi-next | mani/mhi mhi-next 2e0e254f0963 | Primary MHI/WWAN review queue |
-| net-next | netdev/net-next main 52ea7895c537 | Networking integration |
-| openwrt-6.18 | 6.18.68 after OpenWrt generic patches | USB hardware test build |
-| dt-qcom | mani/mhi mhi-next 2e0e254f0963 | Native DT bindings and ARM64 DTS RFC |
+| mhi-next | mani/mhi mhi-next 2e0e254f0963 | Primary MHI/WWAN review queue (2 patches) |
+| net-next | netdev/net-next main 52ea7895c537 | Networking integration (2 patches) |
+| openwrt-6.18 | 6.18.68 after OpenWrt generic patches | USB hardware test build (2 patches) |
+| dt-qcom | mani/mhi mhi-next 2e0e254f0963 | Native DT bindings and ARM64 DTS RFC (4 patches) |
 
 Exact revisions are in [sources.env](sources.env). Refresh the upstream
 refs before posting. Review on the primary tree and regenerate the other
-queues after rebasing. The queues have different context lines. CI compares
-their additions and removals. Apply exactly one queue per tree.
+queues after rebasing. Apply exactly one queue per tree.
 
-See the [review and test record in Chinese](docs/review-zh.md) for the failure analysis,
-comparison devices and outstanding hardware checks.
+See the [review and test record in Chinese](docs/review-zh.md) for the
+hardware verification record, baseband reverse-engineering evidence, and
+upstream review rationale.
 
-## Review order
+## Review order (MHI 2-patch series)
 
-1. Only accept AMSS at power-up on a self-booting modem.
-2. Delegate recovery to a supervising platform. Reuse status_cb, keep the
-   fatal transition inside MHI core and stop the PCI health timer.
-3. Pair network channel preparation with interface open and stop where
-   requested. Drain refill work and release partial frames on teardown.
-4. Select the profile only for oppo,ckb01 and 17cb:0306 / 17cb:010c.
-   The earlier commits must be present first. Other Foxconn matches stay
-   on their original path. Channels 16/17 (QMI1) were dropped after
-   cold-boot hardware testing on Run 52037191508 showed direct CTL
-   Allocate CID timed out with zero interrupts on its event ring.
+1. **Defer recovery of supervised links to the platform (`no_auto_recovery`)**:
+   - Hides sysfs `soc_reset` via `.is_visible` and turns `mhi_soc_reset()` into
+     a no-op when `no_auto_recovery` is set.
+   - Fails `mhi_async_power_up()` instead of issuing `MHI_STATE_RESET` if the
+     endpoint is already in `SYS_ERR`.
+   - Routes `mhi_pm_sys_err_handler()` (and `MHI_EE_RDDM` without `rddm_image`)
+     directly to `status_cb(MHI_CB_SYS_ERROR)` without queuing
+     `DEV_ST_TRANSITION_SYS_ERR`.
+   - Reuses `mhi-pci-generic`'s existing `recovery_work` -> `mhi_power_down(cntrl, false)`
+     + `mhi_unprepare_after_power_down()` path (which skips `MHICTRL.RESET` in
+     `MHI_PM_LD_ERR_FATAL_DETECT` while cleanly tearing down IRQs, tasklets, and
+     child devices), then returns before PCI restore/power-up/function reset.
+   - Skips reset/re-init in `mhi_pci_reset_prepare()`/`mhi_pci_reset_done()` and
+     returns `PCI_ERS_RESULT_DISCONNECT` in `mhi_pci_error_detected()`.
+   - Leaves `mhi_pci_shutdown()` untouched (`mhi_power_down(true)` places SDX55
+     into `RESET`/`READY`, where `D3hot` is accepted without `SYS_ERR`).
 
-Hardware parameters come from the OPPO 291 device tree (local extracted FDT
-SHA256 e6cb0aa6c051ade6bf318565db24a3f97b73aa26bc18eec116c2d0ef7b1db9ac)
-and downstream OpenWrt 0950 at 6133451ada22. Keep 10 active channels
-(DIAG 4/5, QMI 14/15, IPCR 20/21, IP_SW0 46/47, IP_HW0 100/101), 14 slot
-indices including offload entries 8/12/13, and shared MSI vectors 5/6.
-Linux handles RX and event priorities itself. The native Qualcomm DT
-binding and ARM64 DTS draft lives separately in `series/dt-qcom` (vendor
-prefix, `arm/qcom.yaml`, `ipq8074.dtsi` GICv2m label, and
-`ipq8074-oppo-ckb01.dts`), validated by `.github/workflows/dt.yml` with
-`dt_binding_check` and `CHECK_DTBS=y`.
+2. **Add OPPO CKB01 SDX55 support (`pci_generic`)**:
+   - Extends `mhi_pci_dev_override` with a generic `mhi_pci_of_overrides[]`
+     table matching `"oppo,ckb01"` + `17cb:0306 / 17cb:010c` so Foxconn and
+     generic `qcom-sdx55m` systems remain untouched.
+   - Reuses upstream's standard 6-ring `modem_qcom_v2_mhiv_config` (dropping
+     the custom 14-slot table, `self_boot`, `defer_net_prepare`, `mhi_net`
+     changes, and `fixed_msi`).
+   - Uses `mru_default = 16384` (matching CKB01's 512 MiB RAM, 8192 B `IP_SW0`
+     MTU, and 16 KiB QMAPv5 aggregation ceiling).
+   - Guards `pm_runtime_allow()` in `mhi_pci_status_cb()` with `!mhi_pdev->no_m3`
+     (also fixing `qcom-qdu100`), and separates system sleep/hibernation into
+     a local `pci_generic.c` `no_suspend` flag.
+
+The native Qualcomm DT binding and ARM64 DTS draft lives separately in
+`series/dt-qcom` (vendor prefix, `arm/qcom.yaml`, `ipq8074.dtsi` GICv2m
+label, and `ipq8074-oppo-ckb01.dts`), validated by `.github/workflows/dt.yml`
+with `dt_binding_check` and `CHECK_DTBS=y`.
 
 ## Reproduce
 
@@ -60,43 +73,36 @@ root=$PWD
 (cd ../linux-net-air5 && ARCH=arm64 LLVM=1 "$root/scripts/compile-series.sh" "$root/logs/net")
 ```
 
-Use fresh paths. The compiler script switches commits in a disposable
-checkout and ends at its detached tip. The named branch retains all four
-commits. Use git format-patch -4 on that branch to review changes.
-
 ## CI and validation
 
-The two Linux jobs build ARM64 baseline and per-commit affected objects
-with W=1, run checkpatch, get_maintainer and sparse, then build Image.
-The net-next job also exercises affected objects under allyesconfig and
-allmodconfig. These selected-object runs leave full-tree broad-config
-testing outstanding before formal submission. The bare Image artifacts
-are for build validation only.
+- `mhi-next arm64 gcc` and `net-next arm64 clang` build baseline and per-commit
+  affected objects with `W=1`, run `verify-series.py`, `tests/policy.py`,
+  `checkpatch.pl --strict --no-signoff`, `get_maintainer.pl`, and Sparse (`C=2`),
+  then compile `Image` (plus `allyesconfig`/`allmodconfig` objects on `net-next`).
+- `CKB01 upstream USB initramfs` stages the 2 backport patches onto OpenWrt
+  6.18.68, installs the upstream `ipq-wifi-oppo_ckb01` BDF + `ckb01-heartbeat`
+  together with the Air 5 modem packages (`ckb01-modem`, `luci-app-ckb01-modem`,
+  `ckb01-oem-tools`) for full live cellular/UI testing, validates the resulting
+  FIT/DTB/initramfs, and packages the single-partition USB test image.
 
-The third job stages the four backports in place of the previous 0950
-patch in a fresh OpenWrt checkout. It uses the existing pinned builder
-to supply the temporary ipq-wifi board package and stock feeds. No ART
-is bundled. Use only the air5-usb artifact for external USB testing.
-A verifier warning preserves the original FIT, attempts IMG packaging
-and uploads logs. An unvalidated image requires inspection before use.
+## Hardware validation record
 
-Run 52037191508 (v2) completed its first cold-boot hardware test on
-2026-12-27: AMSS/M0 startup, shared MSI 5/6 interrupts, IP_SW0 ping,
-QMI14/QRTR DMS, mhi_hwip0 open/stop lifecycle, dual-band 4x4 Wi-Fi,
-dual-stack QMAPv5/rmnet/WDS data, and Wi-Fi client cellular forwarding
-all passed with zero kernel warnings; direct QMI1 (16/17) CTL CID
-allocation timed out with zero interrupts on MSI 3 and was removed in v3.
-Two more cold boots, three warm boots, unplug fallback, lockdep/KASAN
-lifecycle tests, and a non-CKB01 Foxconn regression remain before
-formal submission. Never provoke a runtime reset on the live board.
+- **2026-12-30 (`exp/6ring-qcom-v1`, Linux 6.18.68 on live OPPO CKB01)**:
+  - PCIe Gen3 x1 link-up, GICv2m 8-vector MSI allocation (`bhi` + 6 event rings),
+    and 6-ring `M0 / MISSION MODE` startup with zero kernel errors or resets.
+  - `IP_SW0` (`mhi_swip0`, `169.254.10.1/24`) bidirectional `ckb01-hb` heartbeat
+    (6,134 RX / 6,118 TX packets, 0 errors, `169.254.10.2` ping 1.8–3.1 ms).
+  - `QMI` (ch 14/15) DMS/UIM/NAS/WDA/WDS and `IPCR`/QRTR (`qrtr://3`) DMS match.
+  - `IP_HW0` (ch 100/101) + `rmnet_data0` + QMAPv5: 13.6 MB sustained HTTP
+    download (1,615 QMAPv5 DL frames / 10,004 deaggregated IP packets, >12 full
+    ring wraps, 0 errors/drops) and post-WDS `mhi_hwip0 down/up` bounce (5/5
+    ping pass, confirming `defer_net_prepare` is unnecessary).
 
 ## Provenance and posting
 
-OpenAI Codex was asked to turn the downstream CKB01 patch into separate
-upstream changes, backport them and automate testing. It generated the
-refactoring, changelogs, CI and local checks. Preserve this disclosure
-and add actual test evidence in the cover letter. The human submitter
-must review provenance, licensing, PM and lifetime semantics, arrange
-cross-tree dependencies with MHI and netdev maintainers, and personally
-certify the DCO. CI skips only the signoff requirement of checkpatch for
-these private drafts. No email or PR is sent.
+OpenAI Codex and Antigravity helped refactor the downstream CKB01 patch into
+minimal upstream commits, backports, tests, and CI. Preserve this disclosure
+and add full test evidence in the cover letter. The human submitter must review
+provenance, licensing, PM/lifetime semantics, and personally certify the DCO.
+CI skips only the signoff requirement of checkpatch for these private drafts.
+No email or PR is sent automatically.

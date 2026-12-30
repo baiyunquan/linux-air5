@@ -1,27 +1,52 @@
-From 71c6b1653f0558fee430572dbc78e5fab72ee471 Mon Sep 17 00:00:00 2001
+From aa9a6e013d5a61fb7ff613b764c06868af89b8b3 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
-Date: Sun, 27 Dec 2026 18:50:00 +0800
+Date: Wed, 30 Dec 2026 14:56:24 +0800
 Subject: [RFC PATCH 2/2] bus: mhi: host: pci_generic: Add OPPO CKB01 SDX55
  support
 
-The SoftBank Air 5 has a soldered SDX55 sharing its PCI and subsystem
-IDs (17cb:0306 / 17cb:010c) with a Foxconn modem. Match both the
-devicetree machine compatible and PCI ID pair so other systems keep the
-Foxconn profile.
+The OPPO CKB01 (SoftBank Air Terminal 5) pairs an IPQ8074 host with a
+soldered SDX55 modem that boots from its own NAND flash into AMSS and
+supervises the host over IP_SW0 (channels 46/47).
 
-The modem boots from its own NAND flash into AMSS before the host
-probes PCIe and supervises the host over MHI. Reuse the standard 6-ring
-modem_qcom_v2_mhiv_config layout with 16 KiB default MRU, no M3 support,
-and deferred platform recovery instead of host-driven resets.
+The SDX55 keeps Qualcomm's reference PCI and subsystem IDs
+(17cb:0306 / 17cb:010c), colliding with the Foxconn T99W175 MBIM entry
+and the generic qcom-sdx55m profile (which configures host firmware
+loading, EDL triggering, M3, and host-driven resets). Extend the
+existing mhi_pci_dev_override mechanism with a Devicetree machine
+override table (mhi_pci_of_overrides) matching "oppo,ckb01" together
+with 17cb:0306 / 17cb:010c so non-CKB01 systems keep their existing
+profiles.
 
-AI assistance: OpenAI Codex and Antigravity helped restructure and
-update this patch series from the downstream CKB01 implementation.
+Reuse the standard 6-ring modem_qcom_v2_mhiv_config layout with:
+- mru_default = 16384: CKB01 is a 512 MiB embedded router whose SDX55
+  IP_SW0 MTU is 8192 bytes and WDA/QMAPv5 DL aggregation ceiling is
+  16 KiB, avoiding fragmentation while halving RX buffer footprint
+  relative to 32 KiB.
+- no_m3 = true, and guard pm_runtime_allow() in mhi_pci_status_cb()
+  with !mhi_pdev->no_m3 so controllers that do not support M3 (including
+  qcom-qdu100) do not inadvertently enable runtime suspend upon entering
+  mission mode.
+- no_suspend = true (local to mhi-pci-generic): SDX55 enters SYS_ERR
+  when placed in PCIe D3hot while MHI is in M0, and suspending or
+  freezing MHI interrupts the IP_SW0 supervision heartbeat and triggers
+  a board power-cycle.
+- no_auto_recovery = true: defer fault recovery to the supervising
+  platform.
+
+Hardware-tested on OPPO CKB01 (IPQ8074 + SDX55, Linux 6.18.68):
+PCIe Gen3 x1 link-up, GICv2m 8-vector MSI allocation, 6-ring M0/AMSS
+startup, IP_SW0 bidirectional heartbeat, QMI14 and QRTR (node 3) DMS,
+and IP_HW0/rmnet QMAPv5 13.6 MB sustained download and post-WDS link
+bounce with zero errors or resets.
+
+AI assistance: OpenAI Codex and Antigravity helped refactor and verify
+this patch series from the downstream CKB01 implementation.
 ---
- drivers/bus/mhi/host/pci_generic.c | 27 +++++++++++++++++++++++++++
- 1 file changed, 27 insertions(+)
+ drivers/bus/mhi/host/pci_generic.c | 66 +++++++++++++++++++++++++++++-
+ 1 file changed, 65 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generic.c
-index 817025e..89412b8 100644
+index 107bba7..41fcf26 100644
 --- a/drivers/bus/mhi/host/pci_generic.c
 +++ b/drivers/bus/mhi/host/pci_generic.c
 @@ -12,6 +12,7 @@
@@ -36,19 +61,19 @@ index 817025e..89412b8 100644
   * @sideband_wake: Devices using dedicated sideband GPIO for wakeup instead
   *		   of inband wake support (such as sdx24)
   * @no_m3: M3 not supported
-+ * @no_auto_recovery: Platform supervises recovery
++ * @no_suspend: System sleep and hibernation are not supported
+  * @no_auto_recovery: Platform supervises recovery
   * @reset_on_remove: Set true for devices that require SoC during driver removal
   */
- struct mhi_pci_dev_info {
-@@ -61,6 +63,7 @@ struct mhi_pci_dev_info {
+@@ -62,6 +64,7 @@ struct mhi_pci_dev_info {
  	unsigned int mru_default;
  	bool sideband_wake;
  	bool no_m3;
-+	bool no_auto_recovery;
++	bool no_suspend;
+ 	bool no_auto_recovery;
  	bool reset_on_remove;
  };
- 
-@@ -395,6 +398,21 @@ static const struct mhi_pci_dev_info mhi_qcom_sdx65_info = {
+@@ -397,6 +400,17 @@ static const struct mhi_pci_dev_info mhi_qcom_sdx65_info = {
  	.sideband_wake = false,
  };
  
@@ -59,40 +84,119 @@ index 817025e..89412b8 100644
 +	.dma_data_width = 32,
 +	.mru_default = 16384,
 +	.no_m3 = true,
++	.no_suspend = true,
 +	.no_auto_recovery = true,
-+};
-+
-+static const struct pci_device_id ckb01_sdx55_ids[] = {
-+	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_QCOM, 0x0306, PCI_VENDOR_ID_QCOM, 0x010c) },
-+	{ }
 +};
 +
  static const struct mhi_pci_dev_info mhi_qcom_sdx55_info = {
  	.name = "qcom-sdx55m",
  	.fw = "qcom/sdx55m/sbl1.mbn",
-@@ -1396,6 +1414,11 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+@@ -1081,6 +1095,34 @@ static const struct pci_device_id mhi_pci_id_table[] = {
+ };
+ MODULE_DEVICE_TABLE(pci, mhi_pci_id_table);
+ 
++/*
++ * Platform-specific config overrides for modems advertising
++ * generic PCI IDs that require a different configuration
++ * than the generic fallback.
++ */
++struct mhi_pci_dev_override {
++	const struct pci_device_id *ids;
++	const struct mhi_pci_dev_info *info;
++};
++
++static const struct pci_device_id ckb01_sdx55_override_ids[] = {
++	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_QCOM, 0x0306, PCI_VENDOR_ID_QCOM, 0x010c) },
++	{}
++};
++
++static const struct mhi_pci_dev_override ckb01_sdx55_override = {
++	.ids = ckb01_sdx55_override_ids,
++	.info = &ckb01_sdx55_info,
++};
++
++static const struct of_device_id mhi_pci_of_overrides[] = {
++	{
++		.compatible = "oppo,ckb01",
++		.data = &ckb01_sdx55_override,
++	},
++	{}
++};
++
+ enum mhi_pci_device_status {
+ 	MHI_PCI_DEV_STARTED,
+ 	MHI_PCI_DEV_SUSPENDED,
+@@ -1093,6 +1135,7 @@ struct mhi_pci_device {
+ 	struct timer_list health_check_timer;
+ 	unsigned long status;
+ 	bool no_m3;
++	bool no_suspend;
+ 	bool reset_on_remove;
+ };
+ 
+@@ -1125,7 +1168,8 @@ static void mhi_pci_status_cb(struct mhi_controller *mhi_cntrl,
+ 			queue_work(system_long_wq, &mhi_pdev->recovery_work);
+ 		break;
+ 	case MHI_CB_EE_MISSION_MODE:
+-		pm_runtime_allow(&pdev->dev);
++		if (!mhi_pdev->no_m3)
++			pm_runtime_allow(&pdev->dev);
+ 		break;
+ 	default:
+ 		break;
+@@ -1370,11 +1414,22 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+ {
+ 	const struct mhi_pci_dev_info *info = (struct mhi_pci_dev_info *) id->driver_data;
+ 	const struct mhi_controller_config *mhi_cntrl_config;
++	const struct of_device_id *of_id;
+ 	struct mhi_pci_device *mhi_pdev;
+ 	struct mhi_controller *mhi_cntrl;
  	unsigned int dma_data_width;
  	int err;
  
-+	/* The same PCI and subsystem IDs are also used by Foxconn. */
-+	if (of_machine_is_compatible("oppo,ckb01") &&
-+	    pci_match_id(ckb01_sdx55_ids, pdev))
-+		info = &ckb01_sdx55_info;
++	for (of_id = mhi_pci_of_overrides; of_id->compatible[0]; of_id++) {
++		const struct mhi_pci_dev_override *override = of_id->data;
++
++		if (of_machine_is_compatible(of_id->compatible) &&
++		    pci_match_id(override->ids, pdev)) {
++			info = override->info;
++			break;
++		}
++	}
 +
  	dev_info(&pdev->dev, "MHI PCI device found: %s\n", info->name);
  
  	/* mhi_pdev.mhi_cntrl must be zero-initialized */
-@@ -1433,6 +1456,10 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
- 	mhi_cntrl->mru = info->mru_default;
- 	mhi_cntrl->name = info->name;
+@@ -1414,6 +1469,7 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+ 	mhi_cntrl->no_auto_recovery = info->no_auto_recovery;
  
-+	mhi_cntrl->no_auto_recovery = info->no_auto_recovery;
-+	if (info->no_auto_recovery)
-+		pm_runtime_forbid(&pdev->dev);
-+
  	mhi_pdev->no_m3 = info->no_m3;
++	mhi_pdev->no_suspend = info->no_suspend;
  
  	if (!pdev->is_virtfn)
+ 		mhi_pdev->reset_on_remove = info->reset_on_remove;
+@@ -1722,6 +1778,11 @@ err_recovery:
+ 
+ static int  __maybe_unused mhi_pci_suspend(struct device *dev)
+ {
++	struct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);
++
++	if (mhi_pdev->no_suspend)
++		return -EOPNOTSUPP;
++
+ 	pm_runtime_disable(dev);
+ 	return mhi_pci_runtime_suspend(dev);
+ }
+@@ -1744,6 +1805,9 @@ static int __maybe_unused mhi_pci_freeze(struct device *dev)
+ 	struct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);
+ 	struct mhi_controller *mhi_cntrl = &mhi_pdev->mhi_cntrl;
+ 
++	if (mhi_pdev->no_suspend)
++		return -EOPNOTSUPP;
++
+ 	/* We want to stop all operations, hibernation does not guarantee that
+ 	 * device will be in the same state as before freezing, especially if
+ 	 * the intermediate restore kernel reinitializes MHI device with new
 -- 
 2.56.1
 

@@ -25,13 +25,19 @@ parts = [
     extract('pm.c', r'^static const struct mhi_pm_transitions dev_state_transitions\[\].*?^};'),
 ]
 for src, names in [
-    ('pm.c', ['mhi_tryset_pm_state', 'mhi_report_fatal_error', 'mhi_pm_sys_err_handler']),
-    ('pci_generic.c', ['mhi_pci_report_fault', 'mhi_pci_status_cb', 'mhi_pci_get_irqs']),
+    ('pm.c', ['mhi_tryset_pm_state', 'mhi_pm_sys_err_handler']),
+    ('pci_generic.c', [
+        'mhi_pci_status_cb', 'mhi_pci_recovery_work',
+        'mhi_pci_reset_prepare', 'mhi_pci_reset_done',
+        'mhi_pci_error_detected', 'mhi_pci_suspend',
+        'mhi_pci_freeze', 'mhi_pci_get_irqs',
+    ]),
     ('main.c', ['mhi_soc_reset', 'mhi_intvec_threaded_handler']),
-    ('init.c', ['soc_reset_store']),
+    ('init.c', ['mhi_dev_is_visible']),
 ]:
     for name in names:
         parts.append(extract(src, rf'^[a-z][\w *]+ {name}\(.*?^}}'))
+
 with tempfile.TemporaryDirectory() as temp:
     d = Path(temp)
     (d / 'functions.h').write_text('\n\n'.join(parts))
