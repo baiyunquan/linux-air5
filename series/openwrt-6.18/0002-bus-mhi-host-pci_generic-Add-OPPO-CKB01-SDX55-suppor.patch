@@ -1,6 +1,6 @@
-From e2abe6133cdf57b0a15601cf5f37d3ea01413b19 Mon Sep 17 00:00:00 2001
+From ef3b2239885b40d93bad9a5a090703a21ded5696 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
-Date: Wed, 30 Dec 2026 19:00:00 +0800
+Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] bus: mhi: host: pci_generic: Add OPPO CKB01 SDX55 support
 
 The OPPO CKB01 pairs an IPQ8072A with a soldered SDX55 that boots from its
@@ -11,47 +11,44 @@ six-ring Qualcomm configuration.
 
 In mhi_pci_id_table[], 17cb:0306 with subsystem 17cb:010c matches
 mhi_foxconn_sdx55_info ahead of the generic 0x0306 entry
-(mhi_qcom_sdx55_info). Because both PCI ID pairs collide with Foxconn
-SDX55 modules, reuse struct mhi_pci_dev_override with a generic
+(mhi_qcom_sdx55_info). Reuse struct mhi_pci_dev_override with a generic
 mhi_pci_of_overrides[] table via mhi_pci_get_dev_info(), checking DMI+PCI
 overrides first, then OF+PCI overrides, and falling back to the PCI ID
 table entry so non-CKB01 systems remain unaffected.
 
 Configure the CKB01 profile with modem_qcom_v2_mhiv_config,
 mru_default = 16384 (matching the board's 16 KiB QMAPv5 aggregation
-ceiling and 8192-byte IP_SW0 MTU on this 512 MiB CPE), no_m3 = true,
-no_system_sleep = true, and platform_managed_recovery = true. Unlike
-mhi_qcom_sdx55_info, the CKB01 modem boots directly into AMSS from its
-own NAND and supervises the host over IP_SW0.
+ceiling and 8192-byte IP_SW0 MTU on this 512 MiB CPE), no_m3 = true, and
+platform_managed_recovery = true. Unlike mhi_qcom_sdx55_info, the CKB01
+modem boots directly into AMSS from its own NAND and supervises the host
+over IP_SW0.
 
 Tested via the Linux 6.18.68 OpenWrt backport on an OPPO CKB01 with
 GICv2m MSIs: 6-ring M0/AMSS bring-up, bidirectional IP_SW0 heartbeat,
-QMI/IPCR DMS, DIAG, and IP_HW0/rmnet QMAPv5 5G data transfer. System
-sleep callbacks were not runtime-tested on hardware (OpenWrt disables
-CONFIG_SUSPEND/CONFIG_HIBERNATION).
+QMI/IPCR DMS, DIAG, and IP_HW0/rmnet QMAPv5 5G data transfer.
 
 AI assistance: Antigravity helped author the OF override table, match
 helper, and verification tests.
 ---
- drivers/bus/mhi/host/pci_generic.c | 49 +++++++++++++++++++++++++++++-
- 1 file changed, 48 insertions(+), 1 deletion(-)
+ drivers/bus/mhi/host/pci_generic.c | 52 +++++++++++++++++++++++++++++-
+ 1 file changed, 51 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generic.c
-index ccc37abe1..a7c7d0975 100644
+index f8c24be..3474450 100644
 --- a/drivers/bus/mhi/host/pci_generic.c
 +++ b/drivers/bus/mhi/host/pci_generic.c
-@@ -13,6 +13,7 @@
+@@ -12,6 +12,7 @@
+ #include <linux/device.h>
  #include <linux/mhi.h>
  #include <linux/module.h>
- #include <linux/mutex.h>
 +#include <linux/of.h>
  #include <linux/pci.h>
  #include <linux/pm_runtime.h>
  #include <linux/timer.h>
-@@ -968,6 +969,17 @@ static const struct mhi_pci_dev_info mhi_netprisma_fcun69_info = {
+@@ -950,6 +951,16 @@ static const struct mhi_pci_dev_info mhi_netprisma_fcun69_info = {
+ 	.sideband_wake = true,
  };
  
- /* Keep the list sorted based on the PID. New VID should be added as the last entry */
 +static const struct mhi_pci_dev_info mhi_oppo_ckb01_info = {
 +	.name = "ckb01-sdx55",
 +	.config = &modem_qcom_v2_mhiv_config,
@@ -59,14 +56,13 @@ index ccc37abe1..a7c7d0975 100644
 +	.dma_data_width = 32,
 +	.mru_default = 16384,
 +	.no_m3 = true,
-+	.no_system_sleep = true,
 +	.platform_managed_recovery = true,
 +};
 +
+ /* Keep the list sorted based on the PID. New VID should be added as the last entry */
  static const struct pci_device_id mhi_pci_id_table[] = {
  	{PCI_DEVICE(PCI_VENDOR_ID_QCOM, 0x0116),
- 		.driver_data = (kernel_ulong_t) &mhi_qcom_sa8775p_info },
-@@ -1108,6 +1120,41 @@ static const struct pci_device_id mhi_pci_id_table[] = {
+@@ -1081,6 +1092,45 @@ static const struct pci_device_id mhi_pci_id_table[] = {
  };
  MODULE_DEVICE_TABLE(pci, mhi_pci_id_table);
  
@@ -96,11 +92,15 @@ index ccc37abe1..a7c7d0975 100644
 +static const struct mhi_pci_dev_info *
 +mhi_pci_get_dev_info(struct pci_dev *pdev, const struct pci_device_id *id)
 +{
-+	const struct mhi_pci_dev_override *override;
++	const struct of_device_id *of_id;
 +
-+	override = of_machine_get_match_data(mhi_pci_of_overrides);
-+	if (override && pci_match_id(override->ids, pdev))
-+		return override->info;
++	for (of_id = mhi_pci_of_overrides; of_id->compatible[0]; of_id++) {
++		const struct mhi_pci_dev_override *override = of_id->data;
++
++		if (of_machine_is_compatible(of_id->compatible) &&
++		    pci_match_id(override->ids, pdev))
++			return override->info;
++	}
 +
 +	return (const struct mhi_pci_dev_info *)id->driver_data;
 +}
@@ -108,7 +108,7 @@ index ccc37abe1..a7c7d0975 100644
  enum mhi_pci_device_status {
  	MHI_PCI_DEV_STARTED,
  	MHI_PCI_DEV_SUSPENDED,
-@@ -1444,7 +1491,7 @@ static int mhi_pci_generic_edl_trigger(struct mhi_controller *mhi_cntrl)
+@@ -1409,7 +1459,7 @@ err_get_chdb:
  
  static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
  {
