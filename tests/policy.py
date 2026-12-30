@@ -29,10 +29,10 @@ for src, names in [
     ('pm.c', ['mhi_tryset_pm_state', 'mhi_pm_sys_err_handler']),
     ('pci_generic.c', [
         'mhi_pci_handle_platform_fault', 'mhi_pci_platform_fault_cleanup',
-        'mhi_pci_status_cb', 'mhi_pci_recovery_work', 'health_check',
+        'mhi_pci_platform_stop', 'mhi_pci_status_cb',
+        'mhi_pci_recovery_work', 'health_check',
         'mhi_pci_remove', 'mhi_pci_reset_prepare', 'mhi_pci_reset_done',
-        'mhi_pci_error_detected', 'mhi_pci_suspend',
-        'mhi_pci_freeze', 'mhi_pci_get_irqs',
+        'mhi_pci_error_detected', 'mhi_pci_get_irqs',
     ]),
     ('main.c', ['mhi_soc_reset', 'mhi_intvec_threaded_handler']),
     ('init.c', ['mhi_dev_is_visible']),

@@ -19,28 +19,31 @@ def added_code(path: Path):
 
 def series(tree: str):
     patches = sorted((root / 'series' / tree).glob('*.patch'))
-    assert [p.name[:4] for p in patches] == ['0001', '0002', '0003'], (
-        f'{tree}: expected 3 patches, got {[p.name for p in patches]}')
+    assert [p.name[:4] for p in patches] == ['0001', '0002'], (
+        f'{tree}: expected 2 patches, got {[p.name for p in patches]}')
     return patches
 
 
-# 1. Verify Patch 1 & Patch 2 parity across all three MHI queues.
+# 1. Verify Patch 1 parity across all three MHI queues and ABI update presence.
 mhi_patches = series('mhi-next')
 for target in ('net-next', 'openwrt-6.18'):
     t_patches = series(target)
     assert patch_lines(t_patches[0]) == patch_lines(mhi_patches[0]), (
         f'{target}: patch 1 changed lines differ from mhi-next')
-    assert patch_lines(t_patches[1]) == patch_lines(mhi_patches[1]), (
-        f'{target}: patch 2 changed lines differ from mhi-next')
 
-# Verify Patch 1 updates stable sysfs ABI alongside soc_reset visibility.
 assert 'Documentation/ABI/stable/sysfs-bus-mhi' in mhi_patches[0].read_text()
 
 # 2. Extract and compile-execute the real profile, override table, and
-#    mhi_pci_get_dev_info() helper from Patch 3 of every tree.
+#    mhi_pci_get_dev_info() helper from Patch 2 of every tree.
 for tree in ('mhi-next', 'net-next', 'openwrt-6.18'):
-    p3 = series(tree)[2]
-    board = added_code(p3)
+    p2 = series(tree)[1]
+    raw_p2 = p2.read_text()
+    # Keep the PID-sorting comment directly above mhi_pci_id_table[].
+    assert ('/* Keep the list sorted based on the PID. New VID should be added as the last entry */\n'
+            ' static const struct pci_device_id mhi_pci_id_table[] = {') in raw_p2, (
+        f'{tree}: PID-sorting comment misplaced relative to mhi_pci_id_table[]')
+
+    board = added_code(p2)
     profile = re.search(
         r'static const struct mhi_pci_dev_info mhi_oppo_ckb01_info = \{.*?\n\};',
         board, re.S)[0]
@@ -88,7 +91,6 @@ struct mhi_pci_dev_info {{
 	unsigned int dma_data_width;
 	unsigned int mru_default;
 	bool no_m3;
-	bool no_system_sleep;
 	bool platform_managed_recovery;
 }};
 struct mhi_pci_dev_override {{
@@ -177,7 +179,6 @@ int main(void)
 	assert(mhi_oppo_ckb01_info.dma_data_width == 32);
 	assert(mhi_oppo_ckb01_info.mru_default == 16384);
 	assert(mhi_oppo_ckb01_info.no_m3);
-	assert(mhi_oppo_ckb01_info.no_system_sleep);
 	assert(mhi_oppo_ckb01_info.platform_managed_recovery);
 	assert(!mhi_oppo_ckb01_info.fw && !mhi_oppo_ckb01_info.edl && !mhi_oppo_ckb01_info.edl_trigger);
 
@@ -203,11 +204,8 @@ int main(void)
 
 		cur_dmi_sku = "surface-pro-11";
 		cur_of_machine = "oppo,ckb01";
-		/* DMI + PCI both match -> DMI override wins */
 		assert(mhi_pci_get_dev_info(&sdx65, &foxconn_entry) == &mhi_qcom_sdx65_mbim_info);
-		/* DMI matches machine, PCI mismatches -> must fall through to OF + PCI */
 		assert(mhi_pci_get_dev_info(&ckb01, &foxconn_entry) == &mhi_oppo_ckb01_info);
-		/* DMI matches machine, PCI mismatches, non-CKB01 OF -> Foxconn fallback */
 		cur_of_machine = "other,board";
 		assert(mhi_pci_get_dev_info(&ckb01, &foxconn_entry) == &mhi_foxconn_sdx55_info);
 	}}
@@ -240,8 +238,9 @@ for needle in (
     'reset-gpios = <&tlmm 58 GPIO_ACTIVE_LOW>;',
 ):
     assert needle in dt_text, f'missing {needle!r} in dt-qcom series'
-for stale in ('function = "sim";', 'phy8: ethernet-phy@8', 'phy9: ethernet-phy@9'):
+for stale in ('function = "sim";', 'phy8: ethernet-phy@8', 'phy9: ethernet-phy@9',
+              'RFC status and open hardware checks', 'Ported and re-licensed'):
     assert stale not in dt_text, f'stale {stale!r} still in dt-qcom series'
 
-print('Three MHI 3-patch series (parity + mhi_pci_get_dev_info DMI/OF/PCI matrix) '
+print('Three MHI 2-patch series (parity + mhi_pci_get_dev_info DMI/OF/PCI matrix) '
       'and 5-patch dt-qcom series verified.')
