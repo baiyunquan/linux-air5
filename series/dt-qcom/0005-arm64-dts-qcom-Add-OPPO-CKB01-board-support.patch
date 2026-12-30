@@ -1,32 +1,44 @@
-From 059b21d761a880b8f24c5665c299093223a46ddc Mon Sep 17 00:00:00 2001
+From a7f9aaa8496e1af308a659737554988ef1490e2b Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
-Date: Sun, 27 Dec 2026 10:57:47 +0800
-Subject: [RFC PATCH 4/4] arm64: dts: qcom: Add OPPO CKB01 board support
+Date: Wed, 30 Dec 2026 19:00:00 +0800
+Subject: [RFC PATCH] arm64: dts: qcom: Add OPPO CKB01 board support
 
 Add initial devicetree support for the OPPO CKB01 (SoftBank Air
 Terminal 5), a Qualcomm IPQ8072A CPE with 512 MiB RAM, 4 MiB SPI NOR
-using SMEM partitions, two QCA8075 gigabit PHYs, dual USB 3.0 host
-controllers, eleven IPQ-controlled front-panel LEDs, three GPIO keys,
-and an embedded Qualcomm SDX55 modem attached to PCIe0.
+using SMEM partitions, two QCA8075 gigabit PHYs behind GPIO37 active-low
+reset, dual USB 3.0 host controllers, eleven IPQ-controlled front-panel
+LEDs (using LED_FUNCTION_SIM for the dedicated SIM indicators), three
+GPIO keys (including the front-panel signal-level check button mapped to
+BTN_0), and an embedded Qualcomm SDX55 modem attached to PCIe0.
 
-Route PCIe0 MSIs through the existing SoC GICv2m frame via msi-map,
-which was required on hardware to receive SDX55 IPA completion
-interrupts cleanly without software polling.
+Route PCIe0 MSIs through the existing SoC GICv2m frame via msi-map for
+requester IDs 0x0000..0x0fff (buses 0..15, covering the soldered SDX55 at
+01:00.0 / RID 0x0100) without altering HK01/HK10. Keep GPIO58 PERST# on
+&pcie0_port0/reset-gpios as expected by pcie-qcom. Downstream-only
+Ethernet switch/EDMA and ath11k nodes are omitted until mainline bindings
+and SoC support land.
 
-Model the always-on board rails for the IPQ8074 USB PHYs with fixed
-regulators, matching other upstream IPQ boards. Downstream-only
-Ethernet switch/EDMA and ath11k nodes are omitted until mainline
-bindings and SoC support land. RFC note: the SIM indicator LEDs
-currently keep function = "sim" to match downstream naming; feedback
-is welcome on whether to add LED_FUNCTION_SIM or use
-LED_FUNCTION_INDICATOR.
+RFC status and open hardware checks:
+- Hardware testing so far ran on the OpenWrt 6.18.68 board DTS (which
+  uses msi-parent = <&ckb01_msi>, verifies the two LAN/WAN ports and
+  GICv2m SDX55 MSIs); native upstream kernel boot with this DTB and
+  msi-map (serial shell, USB, PCIe enumeration, GICv2m IRQ allocation,
+  and mainline MDIO PHY probe) is still pending before dropping RFC.
+- USB PHY supplies are currently modeled as fixed always-on/boot-on
+  regulators because the factory FDT omits explicit PHY supplies; board
+  power rails, GPIO59 pcie0_wake pull direction (bias-pull-up here and
+  in OpenWrt vs bias-pull-down in the factory FDT), and button-level
+  idle pull-up/debounce still need hardware confirmation.
+
+Ported and re-licensed under GPL-2.0-only OR BSD-3-Clause by the author
+from the downstream OpenWrt ipq8072-ckb01.dts.
 
 AI assistance: Antigravity helped port and schema-align this DTS from
 the downstream OpenWrt ipq8072-ckb01.dts.
 ---
  arch/arm64/boot/dts/qcom/Makefile             |   1 +
- .../boot/dts/qcom/ipq8074-oppo-ckb01.dts      | 280 ++++++++++++++++++
- 2 files changed, 281 insertions(+)
+ .../boot/dts/qcom/ipq8074-oppo-ckb01.dts      | 288 ++++++++++++++++++
+ 2 files changed, 289 insertions(+)
  create mode 100644 arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dts
 
 diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
@@ -43,12 +55,14 @@ index 88230c4e0..427b2c49c 100644
  dtb-$(CONFIG_ARCH_QCOM)	+= ipq9574-rdp449.dtb
 diff --git a/arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dts b/arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dts
 new file mode 100644
-index 000000000..b1a4ad4be
+index 000000000..ed05cf8c2
 --- /dev/null
 +++ b/arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dts
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,288 @@
 +// SPDX-License-Identifier: GPL-2.0-only OR BSD-3-Clause
 +/*
++ * Copyright (c) 2026 baiyunquan <liaic@outlook.com>
++ *
 + * Device tree for OPPO CKB01 (SoftBank Air Terminal 5)
 + */
 +
@@ -62,7 +76,7 @@ index 000000000..b1a4ad4be
 +#include "pmp8074.dtsi"
 +
 +/ {
-+	model = "OPPO CKB01";
++	model = "OPPO CKB01 (SoftBank Air Terminal 5)";
 +	compatible = "oppo,ckb01", "qcom,ipq8074";
 +
 +	aliases {
@@ -145,13 +159,13 @@ index 000000000..b1a4ad4be
 +
 +		led-sim-green {
 +			color = <LED_COLOR_ID_GREEN>;
-+			function = "sim";
++			function = LED_FUNCTION_SIM;
 +			gpios = <&tlmm 14 GPIO_ACTIVE_HIGH>;
 +		};
 +
 +		led-sim-red {
 +			color = <LED_COLOR_ID_RED>;
-+			function = "sim";
++			function = LED_FUNCTION_SIM;
 +			gpios = <&tlmm 11 GPIO_ACTIVE_HIGH>;
 +		};
 +
@@ -220,9 +234,10 @@ index 000000000..b1a4ad4be
 +};
 +
 +&mdio {
-+	pinctrl-0 = <&mdio_pins>;
++	pinctrl-0 = <&mdio_default_state>;
 +	pinctrl-names = "default";
 +	reset-gpios = <&tlmm 37 GPIO_ACTIVE_LOW>;
++
 +	status = "okay";
 +
 +	ethernet-phy-package@8 {
@@ -232,11 +247,11 @@ index 000000000..b1a4ad4be
 +		#size-cells = <0>;
 +		qcom,package-mode = "psgmii";
 +
-+		phy8: ethernet-phy@8 {
++		ethernet-phy@8 {
 +			reg = <8>;
 +		};
 +
-+		phy9: ethernet-phy@9 {
++		ethernet-phy@9 {
 +			reg = <9>;
 +		};
 +	};
@@ -245,8 +260,9 @@ index 000000000..b1a4ad4be
 +&pcie0 {
 +	/* Route embedded SDX55 IPA completion MSIs through the SoC GICv2m. */
 +	msi-map = <0x0 &v2m0 0x0 0x1000>;
-+	pinctrl-0 = <&pcie0_default_state>;
++	pinctrl-0 = <&pcie0_wake_state>;
 +	pinctrl-names = "default";
++
 +	status = "okay";
 +};
 +
@@ -266,6 +282,7 @@ index 000000000..b1a4ad4be
 +	vdd-supply = <&vreg_usb_0p925>;
 +	vdda-pll-supply = <&vreg_usb_1p8>;
 +	vdda-phy-dpdm-supply = <&vreg_usb_3p3>;
++
 +	status = "okay";
 +};
 +
@@ -273,23 +290,26 @@ index 000000000..b1a4ad4be
 +	vdd-supply = <&vreg_usb_0p925>;
 +	vdda-pll-supply = <&vreg_usb_1p8>;
 +	vdda-phy-dpdm-supply = <&vreg_usb_3p3>;
++
 +	status = "okay";
 +};
 +
 +&ssphy_0 {
 +	vdda-phy-supply = <&vreg_usb_0p925>;
 +	vdda-pll-supply = <&vreg_usb_1p8>;
++
 +	status = "okay";
 +};
 +
 +&ssphy_1 {
 +	vdda-phy-supply = <&vreg_usb_0p925>;
 +	vdda-pll-supply = <&vreg_usb_1p8>;
++
 +	status = "okay";
 +};
 +
 +&tlmm {
-+	mdio_pins: mdio-state {
++	mdio_default_state: mdio-state {
 +		mdc-pins {
 +			pins = "gpio68";
 +			function = "mdc";
@@ -305,7 +325,7 @@ index 000000000..b1a4ad4be
 +		};
 +	};
 +
-+	pcie0_default_state: pcie0-wake-state {
++	pcie0_wake_state: pcie0-wake-state {
 +		pins = "gpio59";
 +		function = "pcie0_wake";
 +		drive-strength = <8>;

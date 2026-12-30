@@ -101,7 +101,8 @@ jobs:
         working-directory: linux
         run: |
           set -o pipefail
-          git diff --check HEAD~4 HEAD | tee ../logs/whitespace.log
+          patches=(../series/dt-qcom/*.patch)
+          git diff --check "HEAD~${#patches[@]}" HEAD | tee ../logs/whitespace.log
           scripts/checkpatch.pl --strict --no-signoff ../series/dt-qcom/*.patch \
             2>&1 | tee ../logs/checkpatch.log
           scripts/get_maintainer.pl --no-git --no-git-fallback ../series/dt-qcom/*.patch \
@@ -112,7 +113,7 @@ jobs:
         run: |
           set -o pipefail
           make defconfig 2>&1 | tee ../logs/defconfig.log
-          for schema in vendor-prefixes.yaml arm/qcom.yaml; do
+          for schema in leds/common.yaml vendor-prefixes.yaml arm/qcom.yaml; do
             echo "=== dt_binding_check: $schema ===" | tee -a ../logs/dt-binding-check.log
             make -j"$(nproc)" dt_binding_check DT_SCHEMA_FILES="$schema" \
               2>&1 | tee -a ../logs/dt-binding-check.log

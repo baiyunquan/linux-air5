@@ -1,0 +1,30 @@
+From 2b0040d85c2f1e8a3198dcff75c5b22e0b46e7ce Mon Sep 17 00:00:00 2001
+From: baiyunquan <liaic@outlook.com>
+Date: Wed, 30 Dec 2026 19:00:00 +0800
+Subject: [RFC PATCH] dt-bindings: leds: common: Add LED_FUNCTION_SIM
+
+Add LED_FUNCTION_SIM ("sim") for dedicated SIM card status LEDs found on
+cellular routers and CPEs such as the OPPO CKB01 (SoftBank Air Terminal 5),
+where the SIM indicator is separate from the mobile network indicator
+(LED_FUNCTION_MOBILE).
+
+AI assistance: Antigravity helped draft this binding header addition.
+---
+ include/dt-bindings/leds/common.h | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/include/dt-bindings/leds/common.h b/include/dt-bindings/leds/common.h
+index b7bafbaf7..820efc693 100644
+--- a/include/dt-bindings/leds/common.h
++++ b/include/dt-bindings/leds/common.h
+@@ -97,6 +97,7 @@
+ #define LED_FUNCTION_PROGRAMMING "programming"
+ #define LED_FUNCTION_RX "rx"
+ #define LED_FUNCTION_SD "sd"
++#define LED_FUNCTION_SIM "sim"
+ #define LED_FUNCTION_SPEED_LAN "speed-lan"
+ #define LED_FUNCTION_SPEED_WAN "speed-wan"
+ #define LED_FUNCTION_STANDBY "standby"
+-- 
+2.56.1
+

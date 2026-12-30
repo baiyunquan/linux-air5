@@ -1,7 +1,7 @@
-From 241a0138b8ded2916d2431f7ef5187505a29e87d Mon Sep 17 00:00:00 2001
+From 044f555b0bcff6eaa5ff89cc768604a33e06f8e9 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
-Date: Sun, 27 Dec 2026 10:57:47 +0800
-Subject: [RFC PATCH 3/4] arm64: dts: qcom: ipq8074: Label the GICv2m frame
+Date: Wed, 30 Dec 2026 19:00:00 +0800
+Subject: [RFC PATCH] arm64: dts: qcom: ipq8074: Label the GICv2m frame
 
 Add a v2m0 phandle label to the existing arm,gic-v2m-frame node under
 intc, matching ipq5018.dtsi and ipq5332.dtsi so board devicetrees can

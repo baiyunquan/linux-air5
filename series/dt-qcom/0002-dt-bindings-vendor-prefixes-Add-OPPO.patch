@@ -1,7 +1,7 @@
-From 15089219b8731bad1499222d538cb158ee1dcc8f Mon Sep 17 00:00:00 2001
+From 52cc955e7f9169c3d9ecce8c9d7519ef25a61498 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
-Date: Sun, 27 Dec 2026 10:57:47 +0800
-Subject: [RFC PATCH 1/4] dt-bindings: vendor-prefixes: Add OPPO
+Date: Wed, 30 Dec 2026 19:00:00 +0800
+Subject: [RFC PATCH] dt-bindings: vendor-prefixes: Add OPPO
 
 Add the vendor prefix for Guangdong OPPO Mobile Telecommunications
 Corp., Ltd., used by the OPPO CKB01 (SoftBank Air Terminal 5) CPE.
