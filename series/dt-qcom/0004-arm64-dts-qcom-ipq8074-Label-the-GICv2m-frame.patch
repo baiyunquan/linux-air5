@@ -1,4 +1,4 @@
-From 0d5c43e1f365d2d9743e802f1950e9d442fd775c Mon Sep 17 00:00:00 2001
+From 919ece9256ca64c494739d2b799750be889b1a4d Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
 Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] arm64: dts: qcom: ipq8074: Label the GICv2m frame
@@ -13,10 +13,10 @@ AI assistance: Antigravity helped prepare this DTS refactor.
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/ipq8074.dtsi b/arch/arm64/boot/dts/qcom/ipq8074.dtsi
-index 75a5ae30d..4d119eed5 100644
+index b1093fbbc..2e86223d3 100644
 --- a/arch/arm64/boot/dts/qcom/ipq8074.dtsi
 +++ b/arch/arm64/boot/dts/qcom/ipq8074.dtsi
-@@ -734,7 +734,7 @@ intc: interrupt-controller@b000000 {
+@@ -747,7 +747,7 @@ intc: interrupt-controller@b000000 {
  			reg = <0x0b000000 0x1000>, <0x0b002000 0x1000>;
  			ranges = <0 0xb00a000 0xffd>;
  

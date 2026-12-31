@@ -1,4 +1,4 @@
-From c344f797af789c1e082de399318d5c13b0488755 Mon Sep 17 00:00:00 2001
+From 1ef7606d06167082dfa8a0c1e8b982708483feb5 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
 Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] dt-bindings: arm: qcom: Document OPPO CKB01
@@ -14,10 +14,10 @@ downstream OpenWrt board definition.
  1 file changed, 1 insertion(+)
 
 diff --git a/Documentation/devicetree/bindings/arm/qcom.yaml b/Documentation/devicetree/bindings/arm/qcom.yaml
-index 121ca557c..88ebf7a1a 100644
+index d659fb000..43391cba4 100644
 --- a/Documentation/devicetree/bindings/arm/qcom.yaml
 +++ b/Documentation/devicetree/bindings/arm/qcom.yaml
-@@ -147,6 +147,7 @@ properties:
+@@ -161,6 +161,7 @@ properties:
  
        - items:
            - enum:

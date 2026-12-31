@@ -1,4 +1,4 @@
-From cee1ec38929292c3b841f79d9e942234bf8a89ee Mon Sep 17 00:00:00 2001
+From 4af1c56d8d8b47a80b051d74f0bb99d23764ea0a Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
 Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] dt-bindings: vendor-prefixes: Add OPPO
