@@ -6,8 +6,6 @@ Subject: [RFC PATCH] dt-bindings: vendor-prefixes: Add OPPO
 Add the vendor prefix for Guangdong OPPO Mobile Telecommunications
 Corp., Ltd., used by the OPPO CKB01 (SoftBank Air Terminal 5) CPE.
 
-AI assistance: Antigravity helped draft the binding update from the
-downstream OpenWrt board definition.
 ---
  Documentation/devicetree/bindings/vendor-prefixes.yaml | 2 ++
  1 file changed, 2 insertions(+)

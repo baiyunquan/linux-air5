@@ -28,7 +28,6 @@ support land.
 
 Based on the author's OpenWrt DTS.
 
-AI assistance: Antigravity helped port and schema-align this DTS.
 ---
  arch/arm64/boot/dts/qcom/Makefile             |   1 +
  .../boot/dts/qcom/ipq8074-oppo-ckb01.dts      | 378 ++++++++++++++++++

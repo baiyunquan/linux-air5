@@ -7,8 +7,6 @@ Document the compatible string for the OPPO CKB01 (SoftBank Air
 Terminal 5), a Qualcomm IPQ8072A-based 5G CPE using the qcom,ipq8074
 SoC compatible.
 
-AI assistance: Antigravity helped draft the binding update from the
-downstream OpenWrt board definition.
 ---
  Documentation/devicetree/bindings/arm/qcom.yaml | 1 +
  1 file changed, 1 insertion(+)

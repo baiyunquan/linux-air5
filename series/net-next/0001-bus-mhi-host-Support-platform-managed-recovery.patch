@@ -23,8 +23,6 @@ disable_work_sync() and disable recovery_work on the probe power-up
 error path so fault callbacks cannot re-queue recovery work during
 teardown.
 
-AI assistance: Antigravity helped refactor the fault lifecycle, ABI
-update, and host unit tests from the downstream CKB01 implementation.
 ---
  Documentation/ABI/stable/sysfs-bus-mhi |  4 +-
  drivers/bus/mhi/host/init.c            | 21 ++++++-

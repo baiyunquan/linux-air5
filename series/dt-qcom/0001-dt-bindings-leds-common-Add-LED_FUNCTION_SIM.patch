@@ -8,7 +8,6 @@ cellular routers and CPEs such as the OPPO CKB01 (SoftBank Air Terminal 5),
 where the SIM indicator is separate from the mobile network indicator
 (LED_FUNCTION_MOBILE).
 
-AI assistance: Antigravity helped draft this binding header addition.
 ---
  include/dt-bindings/leds/common.h | 1 +
  1 file changed, 1 insertion(+)

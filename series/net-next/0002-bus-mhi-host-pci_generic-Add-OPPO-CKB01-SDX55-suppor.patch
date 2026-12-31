@@ -27,8 +27,6 @@ Tested via the Linux 6.18.68 OpenWrt backport on an OPPO CKB01 with
 GICv2m MSIs: 6-ring M0/AMSS bring-up, bidirectional IP_SW0 heartbeat,
 QMI/IPCR DMS, DIAG, and IP_HW0/rmnet QMAPv5 5G data transfer.
 
-AI assistance: Antigravity helped author the OF override table, match
-helper, and verification tests.
 ---
  drivers/bus/mhi/host/pci_generic.c | 48 +++++++++++++++++++++++++++++-
  1 file changed, 47 insertions(+), 1 deletion(-)

@@ -7,7 +7,6 @@ Add a v2m0 phandle label to the existing arm,gic-v2m-frame node under
 intc, matching ipq5018.dtsi and ipq5332.dtsi so board devicetrees can
 route PCIe MSIs through the SoC GICv2m via msi-map.
 
-AI assistance: Antigravity helped prepare this DTS refactor.
 ---
  arch/arm64/boot/dts/qcom/ipq8074.dtsi | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
