@@ -1,5 +1,5 @@
 From 0e4668cb2832cdf4fb6c7f80ee57513c6296577b Mon Sep 17 00:00:00 2001
-From: baiyunquan <liaic@outlook.com>
+From: Bai Yunquan <liaic@outlook.com>
 Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] dt-bindings: leds: common: Add LED_FUNCTION_SIM
 

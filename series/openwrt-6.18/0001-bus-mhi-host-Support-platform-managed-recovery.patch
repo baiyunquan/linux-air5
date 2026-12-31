@@ -1,5 +1,5 @@
 From 3039524316896c6118e05679ec0e80556292f755 Mon Sep 17 00:00:00 2001
-From: baiyunquan <liaic@outlook.com>
+From: Bai Yunquan <liaic@outlook.com>
 Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] bus: mhi: host: Support platform-managed recovery
 
@@ -13,9 +13,11 @@ Add a platform_managed_recovery controller flag for this model. When set,
 the host hides /sys/bus/mhi/devices/.../soc_reset (documented in the MHI
 sysfs ABI) and skips in-kernel SoC resets, fails power-up if the endpoint
 is already in SYS_ERR, routes fault interrupts directly to status_cb()
-once without queuing host state-transition recovery, revokes PCI bus
-mastering before non-graceful teardown, and omits driver-initiated reset
-and re-initialization in PCI reset/AER callbacks. Normal unbind and
+once without queuing host state-transition recovery, and omits
+driver-initiated reset and re-initialization in PCI reset/AER callbacks.
+Because non-graceful teardown skips MHICTRL.RESET and the endpoint's DMA
+engine may still hold ring addresses, revoke PCI bus mastering via
+pci_clear_master() before freeing MHI rings on fault. Normal unbind and
 pci_driver.shutdown continue to follow standard lifecycle handling.
 
 Also switch mhi_pci_remove() from cancel_work_sync() to

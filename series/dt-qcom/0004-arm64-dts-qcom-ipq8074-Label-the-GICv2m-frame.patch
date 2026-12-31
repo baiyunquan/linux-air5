@@ -1,5 +1,5 @@
 From 919ece9256ca64c494739d2b799750be889b1a4d Mon Sep 17 00:00:00 2001
-From: baiyunquan <liaic@outlook.com>
+From: Bai Yunquan <liaic@outlook.com>
 Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] arm64: dts: qcom: ipq8074: Label the GICv2m frame
 

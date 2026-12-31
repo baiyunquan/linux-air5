@@ -1,5 +1,5 @@
 From ef3b2239885b40d93bad9a5a090703a21ded5696 Mon Sep 17 00:00:00 2001
-From: baiyunquan <liaic@outlook.com>
+From: Bai Yunquan <liaic@outlook.com>
 Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] bus: mhi: host: pci_generic: Add OPPO CKB01 SDX55 support
 
