@@ -1,4 +1,4 @@
-From 421f43394a94e3662bc0cbf3bbec3ea4d1bc24a1 Mon Sep 17 00:00:00 2001
+From 9d515554938fde1d010c9e015bb2c80b00cb26d6 Mon Sep 17 00:00:00 2001
 From: baiyunquan <liaic@outlook.com>
 Date: Wed, 30 Dec 2026 19:20:00 +0800
 Subject: [RFC PATCH] arm64: dts: qcom: Add OPPO CKB01 board support
@@ -6,12 +6,13 @@ Subject: [RFC PATCH] arm64: dts: qcom: Add OPPO CKB01 board support
 Add initial devicetree support for the OPPO CKB01 (SoftBank Air
 Terminal 5), a Qualcomm IPQ8072A CPE with 512 MiB RAM, a PMP8074 SPMI
 PMIC, 4 MiB SPI NOR using SMEM partitions, two QCA8075 gigabit PHYs
-behind GPIO37 active-low reset, dual USB 3.0 host controllers, eleven
-IPQ-controlled front-panel LEDs (using LED_FUNCTION_SIM for the
-dedicated SIM indicators), three GPIO keys with explicit TLMM pull-up
-pinctrl and 60 ms debounce (including the front-panel signal-level
-button mapped to BTN_0), and an embedded Qualcomm SDX55 modem attached
-to PCIe0.
+behind GPIO37 active-low reset, dual USB 3.0 host controllers with
+series-chained rear USB 5V power control (GPIO12 5V DC-DC enable feeding
+GPIO4 VBUS switch), eleven IPQ-controlled front-panel LEDs (using
+LED_FUNCTION_SIM for the dedicated SIM indicators), three GPIO keys with
+explicit TLMM pull-up pinctrl and 60 ms debounce (including the
+front-panel signal-level button mapped to BTN_0), and an embedded
+Qualcomm SDX55 modem attached to PCIe0.
 
 Route PCIe0 MSIs through the existing SoC GICv2m frame via msi-map for
 requester IDs 0x0000..0x0fff (buses 0..15, covering the soldered SDX55 at
@@ -28,8 +29,8 @@ Based on the author's OpenWrt DTS.
 AI assistance: Antigravity helped port and schema-align this DTS.
 ---
  arch/arm64/boot/dts/qcom/Makefile             |   1 +
- .../boot/dts/qcom/ipq8074-oppo-ckb01.dts      | 318 ++++++++++++++++++
- 2 files changed, 319 insertions(+)
+ .../boot/dts/qcom/ipq8074-oppo-ckb01.dts      | 358 ++++++++++++++++++
+ 2 files changed, 359 insertions(+)
  create mode 100644 arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dts
 
 diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
@@ -46,10 +47,10 @@ index 88230c4e0..427b2c49c 100644
  dtb-$(CONFIG_ARCH_QCOM)	+= ipq9574-rdp449.dtb
 diff --git a/arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dts b/arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dts
 new file mode 100644
-index 000000000..94e45c9d5
+index 000000000..00b558e04
 --- /dev/null
 +++ b/arch/arm64/boot/dts/qcom/ipq8074-oppo-ckb01.dts
-@@ -0,0 +1,318 @@
+@@ -0,0 +1,358 @@
 +// SPDX-License-Identifier: GPL-2.0-only OR BSD-3-Clause
 +/*
 + * Copyright (c) 2026 baiyunquan <liaic@outlook.com>
@@ -80,7 +81,7 @@ index 000000000..94e45c9d5
 +
 +	gpio-keys {
 +		compatible = "gpio-keys";
-+		pinctrl-0 = <&button_default_state>;
++		pinctrl-0 = <&button_pins>;
 +		pinctrl-names = "default";
 +
 +		button-level {
@@ -107,7 +108,7 @@ index 000000000..94e45c9d5
 +
 +	leds {
 +		compatible = "gpio-leds";
-+		pinctrl-0 = <&led_default_state>;
++		pinctrl-0 = <&led_pins>;
 +		pinctrl-names = "default";
 +
 +		led-mobile-blue {
@@ -211,6 +212,32 @@ index 000000000..94e45c9d5
 +		regulator-always-on;
 +		regulator-boot-on;
 +	};
++
++	vreg_usb_dcdc: regulator-usb-dcdc {
++		compatible = "regulator-fixed";
++		regulator-name = "usb_5v_dcdc";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpio = <&tlmm 12 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		pinctrl-0 = <&usb_dcdc_pins>;
++		pinctrl-names = "default";
++		regulator-boot-on;
++	};
++
++	vreg_usb_vbus: regulator-usb-vbus {
++		compatible = "regulator-fixed";
++		regulator-name = "usb_5v_vbus";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpio = <&tlmm 4 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		pinctrl-0 = <&usb_vbus_pins>;
++		pinctrl-names = "default";
++		vin-supply = <&vreg_usb_dcdc>;
++		regulator-always-on;
++		regulator-boot-on;
++	};
 +};
 +
 +&blsp1_spi1 {
@@ -307,14 +334,14 @@ index 000000000..94e45c9d5
 +};
 +
 +&tlmm {
-+	button_default_state: button-state {
++	button_pins: button-pins-state {
 +		pins = "gpio15", "gpio34", "gpio60";
 +		function = "gpio";
 +		drive-strength = <8>;
 +		bias-pull-up;
 +	};
 +
-+	led_default_state: led-state {
++	led_pins: led-pins-state {
 +		pins = "gpio0", "gpio3", "gpio11", "gpio14", "gpio16",
 +		       "gpio18", "gpio19", "gpio20", "gpio42", "gpio43",
 +		       "gpio51";
@@ -358,6 +385,20 @@ index 000000000..94e45c9d5
 +		gpios = <17 GPIO_ACTIVE_HIGH>;
 +		output-high;
 +		line-name = "rj45-led-enable";
++	};
++
++	usb_dcdc_pins: usb-dcdc-state {
++		pins = "gpio12";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	usb_vbus_pins: usb-vbus-state {
++		pins = "gpio4";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
 +	};
 +};
 +
